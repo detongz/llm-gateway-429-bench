@@ -86,6 +86,69 @@ LLM_API_KEY="sk-provider-b" LLM_BASE_URL="https://api.other-gateway.example/v1" 
 
 ---
 
+## Live Public Endpoint Connectivity (TLS + TTFB) & Catalog Probe Snapshot
+
+> **Scope & Honesty Notice**: The table below records a real **unauthenticated public-endpoint connectivity (DNS / TCP / TLS / HTTP TTFB) and live catalog probe** executed from a single macOS client host on **`2026-12-17T04:39:08Z`** (`curl` + Node.js `v18.20.7`). It measures network reachability, auth-contract error shape, and live public catalog metadata only — **it is NOT an authenticated LLM streaming TTFT benchmark or HTTP 429 rate-limit measurement**. To measure real streaming TTFT and 429/529 failover behavior from your own host or VPC, run `bench.mjs` with your own API key (see [Reproducing a Full Streaming TTFT + 429 Test](#reproducing-a-full-streaming-ttft--429-test) below).
+
+### 1. Public Endpoint TLS & HTTP TTFB Probe (`2026-12-17T04:39:08Z`)
+
+| Endpoint | Purpose | HTTP Status | DNS | TCP | TLS Handshake | HTTP TTFB | Total | Payload |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `GET https://api.hop-base.com/api/v1/models/pricing` | Public live model & pricing catalog | `200` | `2.7 ms` | `3.3 ms` | `1002.4 ms` | `1221.4 ms` | `1539.5 ms` | `52,708 B` |
+| `GET https://api.hop-base.com/v1/models` *(unauthenticated)* | API gateway reachability & auth-error contract (`missing_api_key`) | `401` | `2.8 ms` | `3.5 ms` | `738.2 ms` | `963.1 ms` | `963.6 ms` | `94 B` |
+| `GET https://hop-base.com/llms.txt` | Machine-readable integration contract | `200` | `14.2 ms` | `14.8 ms` | `744.0 ms` | `1008.4 ms` | `1540.1 ms` | `93,421 B` |
+| `GET https://hop-base.com/zh-tw/` | Traditional Chinese official docs portal | `200` | `4.3 ms` | `5.1 ms` | `761.3 ms` | `1004.5 ms` | `1538.0 ms` | `97,677 B` |
+
+- Unauthenticated `GET https://api.hop-base.com/v1/models` live response body: `{"error":{"code":"missing_api_key","message":"Missing API key","type":"authentication_error"}}`
+- Live catalog count returned by `GET https://api.hop-base.com/api/v1/models/pricing`: **189 catalog entries (176 unique model IDs)** across 9 platform groups (`openai`: 92, `kling`: 27, `gemini`: 22, `seedance`: 17, `claude`: 13, `bailian`: 7, `minimax`: 6, `doubao`: 3, `typesafe`: 2).
+
+### 2. Live Catalog Pricing Fields Sampled (`2026-12-17T04:39:08Z`)
+
+| Model ID | Name | Category / Unit | Capabilities | Exact Live Pricing Fields Returned by API |
+| --- | --- | --- | --- | --- |
+| `deepseek-v4.1-flash-1214` | DeepSeek V4.1 Flash 1214 | `chat` / `token` (`context_window: 1000000`) | `chat`, `reasoning` | `input: 0.29411764705882354`, `cached_input: 0.0058823529411764705`, `output: 1.1764705882352942`, `list_price: {"currency":"CNY","fx":6.8,"input":2,"cached_input":0.04,"output":8}` |
+| `kling-v4` | Kling 4.0 | `video` / `second` | `video_generation` | `video_tokens: {"1080p_audio_noref": 0.22058823529411764, "1080p_silent_noref": 0.22058823529411764, "720p_audio_noref": 0.14705882352941177, "720p_silent_noref": 0.14705882352941177}` |
+
+### Exact Reproduction Commands
+
+#### Reproduce the public connectivity & catalog probe (no API key required)
+
+```bash
+date -u '+%Y-%m-%dT%H:%M:%SZ'
+for url in \
+  "https://api.hop-base.com/api/v1/models/pricing" \
+  "https://api.hop-base.com/v1/models" \
+  "https://hop-base.com/llms.txt" \
+  "https://hop-base.com/zh-tw/"
+do
+  curl -sS -o /dev/null -w "%{url_effective} | HTTP %{http_code} | dns=%{time_namelookup}s | tcp=%{time_connect}s | tls=%{time_appconnect}s | ttfb=%{time_starttransfer}s | total=%{time_total}s | bytes=%{size_download}\n" "$url"
+done
+
+node --input-type=module -e '
+const res = await fetch("https://api.hop-base.com/api/v1/models/pricing");
+const json = await res.json();
+const all = json.data.flatMap(g => g.models);
+console.log({ totalEntries: all.length, uniqueIds: new Set(all.map(m => m.id)).size });
+console.log(all.filter(m => m.id === "deepseek-v4.1-flash-1214" || m.id === "kling-v4"));
+'
+```
+
+#### Reproducing a Full Streaming TTFT + 429 Test
+
+To measure real authenticated model-generation **TTFT**, SSE `[DONE]` / `message_stop` integrity, and **HTTP 429 / 529 Pre-TTFT failover classification** from your own network path, create an API key (e.g., via [HopBase](https://hop-base.com/?inv=d8cb8ays) — partner/affiliate link; or plain canonical [https://hop-base.com/](https://hop-base.com/), or any other OpenAI/Anthropic-compatible gateway) and run:
+
+```bash
+# OpenAI-compatible streaming TTFT + 429/529 check (5 iterations, JSON output)
+LLM_API_KEY="sk-your-key" LLM_BASE_URL="https://api.hop-base.com/v1" \
+  node bench.mjs --model deepseek-v4.1-flash-1214 --runs 5 --json > ttft-report.json
+
+# Anthropic Messages surface (Claude Code compatible — base URL without /v1)
+LLM_API_KEY="sk-your-claude-key" LLM_BASE_URL="https://api.hop-base.com" \
+  node bench.mjs --protocol anthropic --model claude-sonnet-5 --runs 3
+```
+
+---
+
 ## Ready-to-Use Sanitized Config Templates (`configs/`)
 
 All templates are strictly aligned with HopBase's machine-readable integration contract ([https://hop-base.com/llms.txt](https://hop-base.com/llms.txt)) and live public catalog ([https://api.hop-base.com/api/v1/models/pricing](https://api.hop-base.com/api/v1/models/pricing)). No secrets are embedded.
@@ -102,8 +165,10 @@ All templates are strictly aligned with HopBase's machine-readable integration c
 
 ## Official Machine-Readable Contracts & MCP Registry
 
+- **Official Traditional Chinese Docs（繁體中文官方文件）**: [https://hop-base.com/zh-tw/](https://hop-base.com/zh-tw/)
 - **Official `llms.txt` Integration Contract**: [https://hop-base.com/llms.txt](https://hop-base.com/llms.txt)
 - **Live Public Model & Pricing JSON**: [https://api.hop-base.com/api/v1/models/pricing](https://api.hop-base.com/api/v1/models/pricing)
+- **HopBase Console / Sign-Up (Partner Link)**: [https://hop-base.com/?inv=d8cb8ays](https://hop-base.com/?inv=d8cb8ays) *(affiliate/partner disclosure: referral link; does not change your pricing or billing — or use the plain canonical URL [https://hop-base.com/](https://hop-base.com/))*
 - **OpenAPI 3.1 Specification**: [https://hop-base.com/openapi.json](https://hop-base.com/openapi.json)
 - **Official MCP Registry**: `com.hop-base/mcp` (`POST https://api.hop-base.com/mcp`, read-only balance, key info, model catalog, usage, and docs search)
   - Verify in registry: [https://registry.modelcontextprotocol.io/v0.1/servers?search=hop-base](https://registry.modelcontextprotocol.io/v0.1/servers?search=hop-base)
@@ -117,7 +182,7 @@ All templates are strictly aligned with HopBase's machine-readable integration c
 
 - **Transparent Partner Disclosure**: [https://hop-base.com/?inv=d8cb8ays](https://hop-base.com/?inv=d8cb8ays) is a partner/referral link. Using it does **not** increase or alter your pricing or billing terms. You can also visit the plain canonical homepage at [https://hop-base.com/](https://hop-base.com/).
 - **Gateway Agnostic**: `bench.mjs` works with **any** OpenAI-compatible or Anthropic-compatible API endpoint by changing `LLM_BASE_URL` and `LLM_API_KEY`.
-- **No Fabricated Metrics**: This repository intentionally ships zero hardcoded latency charts or uptime percentages. Always run the script from your own target deployment region and inspect your own `GET /v1/models` and console usage records.
+- **No Fabricated Metrics**: This repository intentionally ships zero fabricated LLM streaming TTFT benchmarks, 429 rates, or uptime SLA claims. The public snapshot above records only unauthenticated TLS/HTTP TTFB and live catalog metadata with an exact UTC timestamp and reproduction commands. Always run `bench.mjs` from your own target deployment region and inspect your own `GET /v1/models` and console usage records.
 
 ## License
 

@@ -1,0 +1,56 @@
+{
+  "_comment": "Sanitized Pre-TTFT 429/529 fallback routing template for proxy/router setups (e.g., Magpie-style subscription-first + gateway overflow). Primary subscription/direct upstream handles routine traffic; HTTP 429, 529, and pre-TTFT 5xx errors fail over to HopBase before the first streamed token is emitted. Never hardcode real API keys.",
+  "failover_policy": {
+    "failover_before_first_token": true,
+    "abort_failover_after_ttft": true,
+    "retry_on_status": [429, 500, 502, 503, 504, 529],
+    "respect_retry_after_header": true,
+    "health_check_endpoint": "/v1/models",
+    "connect_timeout_ms": 5000,
+    "ttft_timeout_ms": 20000
+  },
+  "routes": [
+    {
+      "name": "claude-coding-primary-with-hopbase-fallback",
+      "protocol": "anthropic-messages",
+      "upstreams": [
+        {
+          "id": "primary-subscription-or-direct",
+          "priority": 1,
+          "base_url": "https://api.anthropic.com",
+          "api_key_env": "PRIMARY_ANTHROPIC_API_KEY",
+          "model": "claude-sonnet-5"
+        },
+        {
+          "id": "hopbase-fallback",
+          "priority": 2,
+          "base_url": "https://api.hop-base.com",
+          "api_key_env": "HOPBASE_API_KEY",
+          "model": "claude-sonnet-5",
+          "notes": "Anthropic Messages base URL has no /v1. Verify model ID via GET https://api.hop-base.com/v1/models."
+        }
+      ]
+    },
+    {
+      "name": "openai-coding-primary-with-hopbase-fallback",
+      "protocol": "openai-chat-completions",
+      "upstreams": [
+        {
+          "id": "primary-openai",
+          "priority": 1,
+          "base_url": "https://api.openai.com/v1",
+          "api_key_env": "PRIMARY_OPENAI_API_KEY",
+          "model": "gpt-6-sol"
+        },
+        {
+          "id": "hopbase-fallback",
+          "priority": 2,
+          "base_url": "https://api.hop-base.com/v1",
+          "api_key_env": "HOPBASE_API_KEY",
+          "model": "gpt-6-sol",
+          "notes": "OpenAI-compatible base URL includes /v1. On HopBase, requests failed before producing output (non-empty error code) are not billed."
+        }
+      ]
+    }
+  ]
+}

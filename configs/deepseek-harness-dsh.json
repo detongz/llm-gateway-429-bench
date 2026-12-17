@@ -1,0 +1,42 @@
+{
+  "_comment": "Sanitized provider template for DeepSeek Harness (dsh). Official docs use $DSH_HOME/settings.yaml with the same provider keys (https://hop-base.com/en/docs/tools/deepseek-harness). Always verify exact model IDs via GET https://api.hop-base.com/v1/models.",
+  "providers": {
+    "hopbase-deepseek": {
+      "api": "openai-completions",
+      "baseURL": "https://api.hop-base.com/v1",
+      "apiKeyEnv": "HOPBASE_API_KEY",
+      "models": [
+        {
+          "id": "deepseek-v4.1-flash-1214",
+          "notes": "DeepSeek V4.1 Flash December 2026 release (confirmed in live HopBase pricing catalog). Confirm availability in GET /v1/models for your DeepSeek key group."
+        },
+        {
+          "id": "deepseek-v4.1-flash-1017-sg",
+          "notes": "Singapore data center deployment (requires the 'DeepSeek Singapore Data Center' group on your API key; keep the '-sg' suffix). Follows DeepSeek peak/off-peak schedule: peak 09:00-12:00 and 14:00-18:00 Beijing time on weekdays; half price during all other hours (including weekends)."
+        },
+        {
+          "id": "deepseek-v4.1-flash-1017",
+          "notes": "DeepSeek V4.1 Flash 2026-10-17 release (1M context, up to 393,216 output tokens, streaming + tool calling + reasoning_content)."
+        },
+        {
+          "id": "deepseek-v4-pro-202606",
+          "notes": "DeepSeek V4 Pro 0813 release (1M context, text-only; billed at single all-day rate without off-peak discount)."
+        }
+      ]
+    },
+    "hopbase-anthropic": {
+      "api": "anthropic-messages",
+      "baseURL": "https://api.hop-base.com",
+      "apiKeyEnv": "HOPBASE_API_KEY",
+      "notes": "Separate provider entry required for Anthropic Messages protocol (no /v1 in baseURL). Can reuse the same HOPBASE_API_KEY if that key includes both DeepSeek and Claude groups.",
+      "models": [
+        {
+          "id": "claude-sonnet-5"
+        },
+        {
+          "id": "claude-sonnet-5-5"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,5 @@
+.env
+.env.local
+.env.*.local
+*.json.tmp
+.DS_Store

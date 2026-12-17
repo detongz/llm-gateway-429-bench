@@ -1,6 +1,23 @@
 # llm-gateway-429-bench
 
-Zero-dependency Node.js 18+ CLI for verifying **LLM gateway TTFT (Time To First Token)**, **SSE streaming integrity**, **HTTP 429 / 529 Pre-TTFT failover classification**, and **API key scope (`GET /v1/models`)** from your own host or VPC—paired with sanitized multi-model agent config templates for **Claude Code, Codex CLI, DeepSeek Harness (`dsh`), Magpie-style fallback routing, and Kling async video**.
+Zero-dependency Node.js 18+ CLI & Python 3 catalog sync tool for verifying **LLM gateway TTFT (Time To First Token)**, **SSE streaming integrity**, **HTTP 429 / 529 Pre-TTFT failover classification**, **API key scope (`GET /v1/models`)**, and **live public model pricing** from your own host or VPC—paired with sanitized multi-model coding-agent failover recipes (**Claude Code, Codex CLI, Cursor, OpenCode, DeepSeek Harness `dsh`, Magpie-style routing**) and **2026 Video Generation API pricing & async starter snippets** (**Seedance 2.5/2.0, Kling 4.0/Avatar, Alibaba Wan 3.0 & HappyHorse 1.1, MiniMax Hailuo H3**).
+
+## New in `v0.2.0`: Live Catalog Pricing & Failover Guides
+
+| Resource | What It Covers |
+| --- | --- |
+| [`docs/video-api-pricing-2026.md`](docs/video-api-pricing-2026.md) | Live-synced **Video Generation API Pricing Matrix** (Seedance 2.5/2.0, Kling 4.0/3.0/Avatar/Lip Sync, Wan 3.0 & HappyHorse 1.1, MiniMax Hailuo H3) + copy-paste zero-dependency Python 3 & cURL async polling snippets with `usage.cost_usd` reconciliation |
+| [`docs/coding-agent-429-failover.md`](docs/coding-agent-429-failover.md) | Zero-fluff **3-line `.env` 429/529 failover recipes** for **Claude Code** (including the `ANTHROPIC_BASE_URL` no-`/v1` gotcha), **Codex CLI**, **Cursor**, and **OpenCode**, plus live Frontier Coding LLM pricing & DeepSeek V4.1 Flash off-peak schedule |
+| [`scripts/sync_catalog_pricing.py`](scripts/sync_catalog_pricing.py) | Zero-dependency Python 3 stdlib script that fetches public `GET https://api.hop-base.com/api/v1/models/pricing` (no API key needed) and emits or refreshes UTC-timestamped Markdown pricing tables |
+
+```bash
+# Generate fresh UTC-timestamped Video + Frontier Coding pricing tables straight from the live API
+python3 scripts/sync_catalog_pricing.py --mode all
+# Or refresh docs in place:
+python3 scripts/sync_catalog_pricing.py \
+  --update-markers docs/video-api-pricing-2026.md \
+  --update-markers docs/coding-agent-429-failover.md
+```
 
 > **Hong Kong & APAC Quick Notes（香港繁體速覽）**
 > - **實測優先、絕不虛構數據**：香港、新加坡、東京與歐美機房到不同 AI 網關的實際延遲（TTFT）及串流穩定性差異極大，請直接在本機或部署 VPC 執行 `node bench.mjs` 取得真實數據。

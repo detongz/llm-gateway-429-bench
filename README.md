@@ -39,20 +39,29 @@ When running coding agents (Claude Code, Codex CLI, DeepSeek Harness) or product
 
 ---
 
-## Quick Start (Reproducible Self-Test)
+## Quick Start: Benchmarking Claude Code & OpenAI-Compatible Gateways
 
-### Requirements
+Zero `npm install`, zero telemetry, **Node.js 18+** built-ins only (`fetch`, `AbortController`, `node:perf_hooks`). Works against **any** OpenAI-compatible or Anthropic-compatible gateway.
 
-- Node.js **18.0+** (`node -v`)
-- An API key for any OpenAI-compatible or Anthropic-compatible gateway (defaults to `https://api.hop-base.com/v1`)
+### Protocol Base URL Gotcha (Top Cause of HTTP 404)
 
-### 1. Inspect CLI options
+| Surface / Tool | Correct Base URL | Wrong Base URL (404) | Endpoint Hit |
+| --- | --- | --- | --- |
+| **Claude Code / Anthropic SDK** (`--protocol anthropic`) | `https://api.hop-base.com` *(**no `/v1`**)* | ~~`https://api.hop-base.com/v1`~~ → `/v1/v1/messages` | `POST /v1/messages` |
+| **OpenAI SDK / Codex CLI / Cursor / OpenCode** (`--protocol openai`) | `https://api.hop-base.com/v1` *(**with `/v1`**)* | ~~`https://api.hop-base.com`~~ | `POST /v1/chat/completions`, `/v1/responses` |
+
+*(Exception: `@ai-sdk/anthropic` expects `/v1` because it appends `/messages` instead of `/v1/messages`. For **Claude Code** itself, `ANTHROPIC_BASE_URL` must **never** include `/v1`.)*
+
+### 1. Benchmark Claude Code / Anthropic Messages Gateway (no `/v1`)
 
 ```bash
-node bench.mjs --help
+export LLM_API_KEY="sk-your-claude-key"
+export LLM_BASE_URL="https://api.hop-base.com"   # NO /v1 suffix
+
+node bench.mjs --protocol anthropic --model claude-sonnet-5-5 --runs 3
 ```
 
-### 2. Run an OpenAI-compatible verification probe
+### 2. Benchmark OpenAI-Compatible Gateway (with `/v1`)
 
 ```bash
 export LLM_API_KEY="sk-your-key"
@@ -64,7 +73,7 @@ export LLM_BASE_URL="https://api.hop-base.com/v1"
 node bench.mjs
 ```
 
-### 3. Benchmark a specific model over multiple iterations (e.g. APAC / Singapore DeepSeek)
+### 3. Benchmark APAC / Singapore DeepSeek V4.1 Flash (multi-run)
 
 ```bash
 LLM_API_KEY="sk-your-key" node bench.mjs \
@@ -72,15 +81,7 @@ LLM_API_KEY="sk-your-key" node bench.mjs \
   --runs 3
 ```
 
-### 4. Verify Anthropic Messages protocol (Claude Code surface — no `/v1` in Base URL)
-
-```bash
-LLM_API_KEY="sk-your-claude-key" \
-LLM_BASE_URL="https://api.hop-base.com" \
-  node bench.mjs --protocol anthropic --model claude-sonnet-5 --runs 3
-```
-
-### 5. Export JSON for CI or multi-gateway comparison
+### 4. Side-by-Side JSON Comparison Across Two Gateways
 
 ```bash
 LLM_API_KEY="sk-provider-a" LLM_BASE_URL="https://api.hop-base.com/v1" \
@@ -89,6 +90,44 @@ LLM_API_KEY="sk-provider-a" LLM_BASE_URL="https://api.hop-base.com/v1" \
 LLM_API_KEY="sk-provider-b" LLM_BASE_URL="https://api.other-gateway.example/v1" \
   node bench.mjs --model deepseek-chat --runs 5 --json > provider-b.json
 ```
+
+---
+
+## Pre-TTFT 429 vs. Mid-Stream Timeout (Why Retry Strategy Matters)
+
+When running coding agents (Claude Code, Codex CLI, DeepSeek Harness), treating every error the same corrupts edits or replays tool calls:
+
+| Failure Mode | Stream State | Safe Action | How `bench.mjs` Classifies It |
+| --- | --- | --- | --- |
+| **HTTP `429` / `529` / `5xx` before first token** | Zero text or tool chunks emitted | **Safe to fail over** immediately to backup upstream/key (`preTtftFailoverSafe: true`), respecting `Retry-After` if retrying same upstream | Parses `Retry-After`, OpenAI `error.code` (`user_concurrency_limit`, `apikey_concurrency_limit`), and Anthropic `error.type` |
+| **Mid-stream timeout / reset / missing `[DONE]` or `message_stop`** | Partial tokens or tool call deltas already received | **Do NOT silently retry/replay** to another provider — surface error or ask user before re-running side-effecting tool calls | Flags `preTtftFailoverSafe: false` and marks incomplete SSE termination |
+
+*(See [`docs/coding-agent-429-failover.md`](docs/coding-agent-429-failover.md) for 3-line `.env` failover templates for Claude Code, Codex CLI, Cursor, and OpenCode.)*
+
+---
+
+## Dec 2026 Verified LLM Pricing Snapshot (Live API, `2026-12-21`)
+
+Official USD **per 1M tokens** synced directly from `GET https://api.hop-base.com/api/v1/models/pricing` on **`2026-12-21`** (all 99 token-priced chat/coding models verified unchanged vs. `2026-12-17`). No fabricated benchmark latencies or throughput claims — run `node bench.mjs` from your own host/VPC to measure TTFT.
+
+| Model ID | Vendor | Context | Input / 1M | Cached / 1M | Output / 1M | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `deepseek-v4.1-flash-1214` | DeepSeek | 1M | `$0.294118` | `$0.005882` | `$1.1765` | Off-peak 50% off (outside Mon–Fri 09–12 / 14–18 BJT) |
+| `deepseek-v4.1-flash-1017-sg` | DeepSeek | 1M | `$0.294118` | `$0.005882` | `$1.1765` | Singapore DC group; same off-peak schedule |
+| `deepseek-v4-pro` | DeepSeek | 1M | `$1.3235` | `$0.044118` | `$3.9706` | Flat all-day rate (CNY 9 / 0.3 / 27 @ fx 6.8) |
+| `claude-haiku-5-5` | Anthropic | 1M | `$0.1` | `$0.01` | `$0.5` | Anthropic Messages (no `/v1`) |
+| `claude-sonnet-5-5` | Anthropic | 1M | `$2` | `$0.1` | `$10` | Anthropic Messages (no `/v1`) |
+| `claude-opus-5-5` | Anthropic | 1M | `$4` | `$0.2` | `$20` | Anthropic Messages (no `/v1`) |
+| `gpt-6.1-terra` | OpenAI | 1.05M | `$1` | `$0.05` | `$5` | `>272K`: in ×2, out ×1.5 |
+| `gpt-6.2-sol` | OpenAI | 1.05M | `$2` | `$0.1` | `$10` | `>272K`: in ×2, out ×1.5 |
+| `gpt-6.3-astra` | OpenAI | 1.05M | `$8` | `$0.4` | `$40` | `>272K`: in ×2, out ×1.5 |
+| `gemini-3.8-flash` | Google | 1.05M | `$0.75` | `$0.075` | `$3.75` | Flat rate |
+| `gemini-4-argon` | Google | 1.05M | `$4` | `$0.2` | `$20` | Flat rate |
+| `qwen4-max` | Alibaba | 1M | `$1.4706` | `$0.073529` | `$4.4118` | Flat rate |
+| `glm-5.4` | Zhipu | 1M | `$1.4` | `$0.26` | `$4.4` | Flat rate |
+| `grok-4.7` | xAI | 500K | `$2` | `$0.5` | `$6` | `>200K`: in ×2, out ×2 |
+
+> Full 99-model coding/reasoning table: [`docs/coding-agent-429-failover.md`](docs/coding-agent-429-failover.md) · Full 38-model video table: [`docs/video-api-pricing-2026.md`](docs/video-api-pricing-2026.md).
 
 ---
 

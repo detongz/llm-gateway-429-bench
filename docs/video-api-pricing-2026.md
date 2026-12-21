@@ -25,7 +25,7 @@ python3 scripts/sync_catalog_pricing.py --update-markers docs/video-api-pricing-
 ## Live Video Model Pricing Matrix
 
 <!-- catalog-sync:video:start -->
-> **Live API Snapshot**: `2026-12-17T14:12:24Z` · Source: `GET https://api.hop-base.com/api/v1/models/pricing` · Catalog total: **189 entries (176 unique model IDs)**, **38 video models**.
+> **Live API Snapshot**: `2026-12-21T04:27:13Z` · Source: `GET https://api.hop-base.com/api/v1/models/pricing` · Catalog total: **189 entries (176 unique model IDs)**, **38 video models**.
 > *Prices below are official list prices in USD as returned verbatim by the public catalog API. Actual account pricing is quoted per customer and visible in the authenticated console. Always verify your key's allowlist via `GET /v1/models`.*
 
 ### 1. ByteDance Seedance 2.5 & 2.0 (Billed per 1M Video Tokens)

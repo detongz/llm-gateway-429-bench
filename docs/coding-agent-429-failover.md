@@ -183,7 +183,7 @@ All DeepSeek V4.1 Flash IDs (`deepseek-v4.1-flash-1214`, `deepseek-v4.1-flash-10
 Re-generate this table anytime with `python3 scripts/sync_catalog_pricing.py --update-markers docs/coding-agent-429-failover.md`:
 
 <!-- catalog-sync:coding:start -->
-> **Live API Snapshot**: `2026-12-17T14:12:24Z` · Source: `GET https://api.hop-base.com/api/v1/models/pricing` · Catalog total: **189 entries (176 unique model IDs)**, **99 token-priced chat/coding models**.
+> **Live API Snapshot**: `2026-12-21T04:27:13Z` · Source: `GET https://api.hop-base.com/api/v1/models/pricing` · Catalog total: **189 entries (176 unique model IDs)**, **99 token-priced chat/coding models**.
 > *All rates are official list prices in **USD per 1M tokens** returned directly by the live API. DeepSeek V4.1 Flash IDs (`deepseek-v4.1-flash-1214`, `deepseek-v4.1-flash-1017-sg`, `deepseek-v4.1-flash-1017`, `deepseek-v4.1-flash`) follow DeepSeek's official peak/off-peak schedule documented in `llms.txt`: peak `09:00–12:00` and `14:00–18:00` Beijing time on weekdays, half price at all other hours including weekends (listed values are peak rates).*
 
 ### DeepSeek

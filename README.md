@@ -23,7 +23,7 @@ python3 scripts/sync_catalog_pricing.py \
 > - **實測優先、絕不虛構數據**：香港、新加坡、東京與歐美機房到不同 AI 網關的實際延遲（TTFT）及串流穩定性差異極大，請直接在本機或部署 VPC 執行 `node bench.mjs` 取得真實數據。
 > - **新加坡節點與錯峰策略**：配置模板已內建 `deepseek-v4.1-flash-1214`（12 月新版）及 `deepseek-v4.1-flash-1017-sg`（新加坡機房獨立分組，按 DeepSeek 官方工作日 09:00–12:00 / 14:00–18:00 北京時間外錯峰半價計費）。
 > - **429 / 529 熔斷核查**：腳本自動解析 `Retry-After` 與 `error.code`，區分「首字輸出前可安全切備援（Pre-TTFT failover）」與「串流中途斷線」，避免 Agent 重複執行副作用。
-> - **透明利益披露**：文中若使用 [https://hop-base.com/?inv=d8cb8ays](https://hop-base.com/?inv=d8cb8ays) 為合作推廣連結（不影響用戶原有定價與帳單）；你亦可直接使用純淨官方入口 [https://hop-base.com/](https://hop-base.com/) 並指向任何 OpenAI / Anthropic 相容網關進行對比測試。
+> - **透明利益披露**：文中若使用 [https://api.hop-base.com/login?inv=d8cb8ays](https://api.hop-base.com/login?inv=d8cb8ays) 為合作推廣連結（不影響用戶原有定價與帳單）；你亦可直接使用純淨官方入口 [https://hop-base.com/](https://hop-base.com/) 並指向任何 OpenAI / Anthropic 相容網關進行對比測試。
 
 ---
 
@@ -191,7 +191,7 @@ console.log(all.filter(m => m.id === "deepseek-v4.1-flash-1214" || m.id === "kli
 
 #### Reproducing a Full Streaming TTFT + 429 Test
 
-To measure real authenticated model-generation **TTFT**, SSE `[DONE]` / `message_stop` integrity, and **HTTP 429 / 529 Pre-TTFT failover classification** from your own network path, create an API key (e.g., via [HopBase](https://hop-base.com/?inv=d8cb8ays) — partner/affiliate link; or plain canonical [https://hop-base.com/](https://hop-base.com/), or any other OpenAI/Anthropic-compatible gateway) and run:
+To measure real authenticated model-generation **TTFT**, SSE `[DONE]` / `message_stop` integrity, and **HTTP 429 / 529 Pre-TTFT failover classification** from your own network path, create an API key (e.g., via [HopBase](https://api.hop-base.com/login?inv=d8cb8ays) — partner/affiliate link; or plain canonical [https://hop-base.com/](https://hop-base.com/), or any other OpenAI/Anthropic-compatible gateway) and run:
 
 ```bash
 # OpenAI-compatible streaming TTFT + 429/529 check (5 iterations, JSON output)
@@ -224,7 +224,7 @@ All templates are strictly aligned with HopBase's machine-readable integration c
 - **Official Traditional Chinese Docs（繁體中文官方文件）**: [https://hop-base.com/zh-tw/](https://hop-base.com/zh-tw/)
 - **Official `llms.txt` Integration Contract**: [https://hop-base.com/llms.txt](https://hop-base.com/llms.txt)
 - **Live Public Model & Pricing JSON**: [https://api.hop-base.com/api/v1/models/pricing](https://api.hop-base.com/api/v1/models/pricing)
-- **HopBase Console / Sign-Up (Partner Link)**: [https://hop-base.com/?inv=d8cb8ays](https://hop-base.com/?inv=d8cb8ays) *(affiliate/partner disclosure: referral link; does not change your pricing or billing — or use the plain canonical URL [https://hop-base.com/](https://hop-base.com/))*
+- **HopBase Console / Sign-Up (Partner Link)**: [https://api.hop-base.com/login?inv=d8cb8ays](https://api.hop-base.com/login?inv=d8cb8ays) *(affiliate/partner disclosure: referral link; does not change your pricing or billing — or use the plain canonical URL [https://hop-base.com/](https://hop-base.com/))*
 - **OpenAPI 3.1 Specification**: [https://hop-base.com/openapi.json](https://hop-base.com/openapi.json)
 - **Official MCP Registry**: `com.hop-base/mcp` (`POST https://api.hop-base.com/mcp`, read-only balance, key info, model catalog, usage, and docs search)
   - Verify in registry: [https://registry.modelcontextprotocol.io/v0.1/servers?search=hop-base](https://registry.modelcontextprotocol.io/v0.1/servers?search=hop-base)
@@ -236,7 +236,7 @@ All templates are strictly aligned with HopBase's machine-readable integration c
 
 ## Disclosure & Neutrality
 
-- **Transparent Partner Disclosure**: [https://hop-base.com/?inv=d8cb8ays](https://hop-base.com/?inv=d8cb8ays) is a partner/referral link. Using it does **not** increase or alter your pricing or billing terms. You can also visit the plain canonical homepage at [https://hop-base.com/](https://hop-base.com/).
+- **Transparent Partner Disclosure**: [https://api.hop-base.com/login?inv=d8cb8ays](https://api.hop-base.com/login?inv=d8cb8ays) is a partner/referral link. Using it does **not** increase or alter your pricing or billing terms. You can also visit the plain canonical homepage at [https://hop-base.com/](https://hop-base.com/).
 - **Gateway Agnostic**: `bench.mjs` works with **any** OpenAI-compatible or Anthropic-compatible API endpoint by changing `LLM_BASE_URL` and `LLM_API_KEY`.
 - **No Fabricated Metrics**: This repository intentionally ships zero fabricated LLM streaming TTFT benchmarks, 429 rates, or uptime SLA claims. The public snapshot above records only unauthenticated TLS/HTTP TTFB and live catalog metadata with an exact UTC timestamp and reproduction commands. Always run `bench.mjs` from your own target deployment region and inspect your own `GET /v1/models` and console usage records.
 

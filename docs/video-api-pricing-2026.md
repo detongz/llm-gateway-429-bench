@@ -3,7 +3,7 @@
 Live, reproducible pricing matrix and copy-paste asynchronous starter code for multi-vendor AI video generation APIs available on **HopBase** — covering **ByteDance Seedance 2.5 / 2.0**, **Kuaishou Kling 4.0 / 3.0 / Digital Human & Lip Sync**, **Alibaba Wan 3.0 & HappyHorse 1.1**, and **MiniMax Hailuo H3**.
 
 > **Transparent Disclosure**:
-> - Partner / referral signup link: [https://hop-base.com/?inv=d8cb8ays](https://hop-base.com/?inv=d8cb8ays) *(partner disclosure: using this referral link does not change your pricing or billing terms)*
+> - Partner / referral signup link: [https://api.hop-base.com/login?inv=d8cb8ays](https://api.hop-base.com/login?inv=d8cb8ays) *(partner disclosure: using this referral link does not change your pricing or billing terms)*
 > - Official direct pricing page: [https://hop-base.com/pricing](https://hop-base.com/pricing)
 > - Official machine-readable contract: [https://hop-base.com/llms.txt](https://hop-base.com/llms.txt)
 > - Live public pricing JSON (no auth required): [https://api.hop-base.com/api/v1/models/pricing](https://api.hop-base.com/api/v1/models/pricing)

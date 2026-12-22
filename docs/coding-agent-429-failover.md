@@ -3,7 +3,7 @@
 Zero-fluff `.env` and provider config recipes to recover immediately when your primary coding-agent subscription or direct upstream hits **HTTP `429` (rate limit / concurrency cap)** or **HTTP `529` (overloaded)** — grounded strictly in HopBase's live API contract ([`https://hop-base.com/llms.txt`](https://hop-base.com/llms.txt)) and public catalog ([`https://api.hop-base.com/api/v1/models/pricing`](https://api.hop-base.com/api/v1/models/pricing)).
 
 > **Transparent Disclosure**:
-> - Partner / referral link: [https://hop-base.com/?inv=d8cb8ays](https://hop-base.com/?inv=d8cb8ays) *(partner disclosure: referral link; does not change your pricing or billing)*
+> - Partner / referral link: [https://api.hop-base.com/login?inv=d8cb8ays](https://api.hop-base.com/login?inv=d8cb8ays) *(partner disclosure: referral link; does not change your pricing or billing)*
 > - Official direct pricing & docs: [https://hop-base.com/pricing](https://hop-base.com/pricing) · [https://hop-base.com/en/docs/getting-started/ai-agent](https://hop-base.com/en/docs/getting-started/ai-agent)
 > - **Gateway Agnostic**: Every recipe and `node bench.mjs` check works with any OpenAI-compatible or Anthropic-compatible gateway by swapping the Base URL and API key.
 

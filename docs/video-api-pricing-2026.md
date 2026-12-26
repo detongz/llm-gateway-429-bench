@@ -4,6 +4,8 @@ A per-second quote and a token price need a common unit. Compare the same model,
 
 **Worked example using simulated charges.** Two five-second renders settle at `$1.10` each. If one passes review, the cost per approved clip is `$2.20`. If both pass, it is `$1.10`. If either charge is missing, leave the comparison pending. Count each distinct task once.
 
+**Already submitted a clip?** [Check an existing task](#async-starter-snippets) before retrying.
+
 [Open the five-second calculator](https://detongz.github.io/video-api-cost-calculator/?models=dreamina-seedance-2-5-260628&tiers=720p_no_ref&sec=5&clips=2) to compare an estimate with your settled bill. The [public catalog](https://api.hop-base.com/api/v1/models/pricing) lists prices. Check the account’s actual charge in Usage.
 
 **Optional HopBase registration**<br>
@@ -16,15 +18,15 @@ Before paying, check the minimum, fee and amount credited on **Recharge**. Recon
 
 ## Refresh the catalog snapshot
 
-Never trust stale blog tables. Re-generate the pricing matrix below directly from the live endpoint with zero external dependencies (Python 3 stdlib only):
+Check the date on the snapshot. To see the current public catalog, run the read-only command below from the repository root with Python 3.
 
 ```bash
 python3 scripts/sync_catalog_pricing.py --mode video
-# Or refresh the tables in this file in place:
-python3 scripts/sync_catalog_pricing.py --update-markers docs/video-api-pricing-2026.md
 ```
 
 ---
+
+To update a local copy of this guide, use `--update-markers docs/video-api-pricing-2026.md` instead of `--mode video`.
 
 ## Live Video Model Pricing Matrix
 
@@ -122,191 +124,242 @@ Endpoint: `POST /v1/video/generate` → poll `GET /v1/video/tasks/{task_id}`
 **Important Operational Rules (from `llms.txt`)**:
 - **24-hour signed output URLs**: HopBase-hosted result links in `outputs` and `source_outputs` expire **24 hours after task completion** (HTTP `410` after). Download and persist results to your own object storage immediately.
 - **Per-task cost reconciliation**. Check terminal `usage.cost_usd` once for each distinct ID. The account rate is already included. `usage.cost` represents the same amount in CNY. Keep missing charges pending and distinguish a confirmed zero from an absent field.
-- **Key scope verification**: Always call `GET https://api.hop-base.com/v1/models` with your key first; requesting a model outside your key's attached group returns HTTP `404 model_not_found`.
+- **Before new work**: Call `GET https://api.hop-base.com/v1/models` with your key first; requesting a model outside your key's attached group returns HTTP `404 model_not_found`.
 
 ---
 
 ## Async starter snippets
 
-**Live submissions may cost money.** After losing a POST response, avoid re-running the snippet. Check the [task list](https://hop-base.com/en/docs/media/seedance#task-list), logs and console. A lone match can belong to another worker. If you have a verified ID, resume with a GET. Try the [offline shared-account example](https://detongz.github.io/seedance-2-5-safe-polling/#offline-check) first.
+**A timeout leaves two different questions.** Did the server accept the request? What did it charge? A fresh submission can create a second billable job.
 
-### 1. cURL: Unified Video API (Seedance 2.5 / Kling 4.0 / MiniMax Hailuo H3)
+- **No ID:** stop. Compare your original response, request logs, [task list](https://hop-base.com/en/docs/media/seedance#task-list) and console. A timestamp or a single new job cannot establish ownership on a shared account. Try the [offline example](https://detongz.github.io/seedance-2-5-safe-polling/#offline-check).
+- **Verified ID:** use the original key and poll only that ID. Match the ID in the reply before using the output or charge. Count a final `usage.cost_usd` once per task, even if several polls return it. Zero is a value. Missing means pending.
+- **New request:** check model access and the group rate first. Only submit if you intend to buy another generation. These examples do not deduplicate paid submissions across runs.
+
+### Check a Kling task
+
+From the repo root, use Bash, `jq` and cURL with [the Kling script](../configs/kling-v4-async-video.sh). Keep your dedicated `HOPBASE_API_KEY` private. Verify that `HOPBASE_BASE_URL` is unset or points to `https://api.hop-base.com/v1`. The script no longer falls back to `LLM_API_KEY`.
+
+**Use the full blocks below.** Older copies ignored flags and could submit a paid task even with an ID set. Each block checks for the newer version first.
+
+**Check the original job.** Set `TASK_ID` to the verified HopBase Kling ID (starts with `kt`) in your environment. This command sends only GET requests. A blank or malformed ID stops locally. The script stops if the returned ID differs.
+
+```bash
+script=configs/kling-v4-async-video.sh
+if grep -q "^# --resume " "$script"
+then
+  bash "$script" --resume
+else
+  echo "Update the script first." >&2
+fi
+```
+
+**Preview locally.** This prints a request body for `kling-v4` without contacting the gateway. For `kling-avatar` set `MODE=kling-avatar`, `PORTRAIT_URL` and `AUDIO_URL` to assets you have permission to use. Keep signed URLs out of shared logs.
+
+```bash
+script=configs/kling-v4-async-video.sh
+if grep -q "^# --resume " "$script"
+then
+  bash "$script" --preview
+else
+  echo "Update the script first." >&2
+fi
+```
+
+**Check access before funding.** Run the following separately. It checks `GET /v1/models` only. If the model is missing, check the key group before adding funds.
+
+```bash
+script=configs/kling-v4-async-video.sh
+if grep -q "^# --resume " "$script"
+then
+  bash "$script" --check-model
+else
+  echo "Update the script first." >&2
+fi
+```
+
+**Paid generation is opt-in.** For one new job only, start in a clean shell without `TASK_ID`. Review the preview, confirm the price in your account, then replace `--preview` with `--submit-paid`. Save the returned ID immediately. A second paid run is a new request. With no flag, a set `TASK_ID` selects polling and an unset one selects preview.
+
+### One status check with cURL
+
+Use the function below in Bash with a confirmed ID. It reads one task and checks the returned ID. Calling the function with a blank ID never falls back to the task list. [Seedance](https://hop-base.com/en/docs/media/seedance), [Kling](https://hop-base.com/en/docs/media/kling) and [MiniMax](https://hop-base.com/en/docs/media/minimax) use the video path. [Wan and HappyHorse](https://hop-base.com/en/docs/media/bailian) use the separate Alibaba path.
+
+```bash
+check_video_task() (
+  set -euo pipefail
+  local id="${1-}" path
+  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || exit 2
+  case "$id" in
+    kt?*|vt?*|mmt?*) path="/v1/video/tasks/$id" ;;
+    blt?*) path="/api/v1/tasks/$id" ;;
+    *) echo "Verify the HopBase task ID." >&2; exit 2 ;;
+  esac
+  [[ -n "${HOPBASE_API_KEY:-}" ]] || exit 2
+  curl -q -fsS --max-time 30 "https://api.hop-base.com$path" \
+    -H "Authorization: Bearer $HOPBASE_API_KEY" |
+    jq -e --arg id "$id" '
+      if (.task.id // .output.task_id // .id) != $id
+      then error("Unconfirmed task ID")
+      else {
+        id: $id,
+        status: (.task.status // .output.task_status // .status),
+        usage: .usage,
+        outputs: (.task.outputs // .outputs // .output.video_url)
+      } end'
+)
+```
+
+After checking the ID, run `check_video_task "$TASK_ID"`. Only a terminal status can settle the amount. A failed lookup leaves the original task unresolved.
+
+### Request bodies for new work
+
+These JSON blocks cannot submit anything by themselves. Sending them to the matching POST endpoint may incur charges. Save the task ID from the response before polling.
 
 #### Seedance 2.5 (`dreamina-seedance-2-5-260628`)
 
-```bash
-export HOPBASE_API_KEY="sk-your-seedance-group-key"
+`POST /v1/video/generate` returns `task.id`.
 
-# 1) Submit once. If the response is lost, check the original job.
-if TASK_ID=$(curl -fsS https://api.hop-base.com/v1/video/generate \
-  -H "Authorization: Bearer $HOPBASE_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "dreamina-seedance-2-5-260628",
-    "content": [{"type": "text", "text": "An orange cat running across a sunny meadow"}],
-    "duration": 5,
-    "resolution": "720p",
-    "ratio": "16:9",
-    "generate_audio": false,
-    "watermark": false
-  }' | jq -er '(.task.id // .id // .task_id) | strings | select(test("[^[:space:]]"))'); then
-  echo "Submitted task_id: $TASK_ID"
-  # 2) Save this ID. Repeat only this GET until a terminal status.
-  curl -fsS "https://api.hop-base.com/v1/video/tasks/${TASK_ID}" \
-    -H "Authorization: Bearer $HOPBASE_API_KEY" |
-    jq '{status: (.task.status // .status), usage, outputs: (.task.outputs // .outputs)}'
-else
-  echo "No confirmed ID. Check existing tasks before doing anything else." >&2
-fi
+```json
+{
+  "model": "dreamina-seedance-2-5-260628",
+  "content": [
+    {
+      "type": "text",
+      "text": "An orange cat running across a sunny meadow"
+    }
+  ],
+  "duration": 5,
+  "resolution": "720p",
+  "ratio": "16:9",
+  "generate_audio": false,
+  "watermark": false
+}
 ```
 
 #### MiniMax Hailuo H3 (`MiniMax-H3`)
 
-```bash
-curl -fsSL https://api.hop-base.com/v1/video/generate \
-  -H "Authorization: Bearer $HOPBASE_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "MiniMax-H3",
-    "content": [{"type": "text", "text": "Aerial drone shot over snow mountains above a sea of clouds"}],
-    "resolution": "2K",
-    "duration": 4,
-    "ratio": "16:9"
-  }' | jq .
-```
+`POST /v1/video/generate` returns `id`.
 
-#### Kling 4.0 (`kling-v4`) & Digital Human (`kling-avatar`)
-
-For a full bash script with key-scope check, polling loop, and `usage.cost_usd` reconciliation, run [`configs/kling-v4-async-video.sh`](../configs/kling-v4-async-video.sh):
-
-```bash
-export HOPBASE_API_KEY="sk-your-kling-group-key"
-MODE=kling-v4 bash configs/kling-v4-async-video.sh
+```json
+{
+  "model": "MiniMax-H3",
+  "content": [
+    {
+      "type": "text",
+      "text": "Aerial drone shot over snow mountains above a sea of clouds"
+    }
+  ],
+  "resolution": "2K",
+  "duration": 4,
+  "ratio": "16:9"
+}
 ```
 
 #### Alibaba Wan 3.0 / HappyHorse 1.1 (Official Path Contract)
 
-```bash
-export HOPBASE_API_KEY="sk-your-bailian-group-key"
+This Wan example uses `POST /api/v1/services/aigc/video-generation/video-synthesis`. Save `output.task_id`.
 
-# Submit on official Alibaba synthesis path
-TASK_ID=$(curl -fsSL https://api.hop-base.com/api/v1/services/aigc/video-generation/video-synthesis \
-  -H "Authorization: Bearer $HOPBASE_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "wan3.0-video",
-    "input": {
-      "prompt": "Slow tracking shot through a lantern-lit night market after rain"
-    },
-    "parameters": {
-      "resolution": "720P",
-      "duration": 5
-    }
-  }' | jq -r '.output.task_id // .task_id')
-
-# Poll on official Alibaba task path until output.task_status == SUCCEEDED
-curl -fsSL "https://api.hop-base.com/api/v1/tasks/${TASK_ID}" \
-  -H "Authorization: Bearer $HOPBASE_API_KEY" | jq '{task_status: .output.task_status, video_url: .output.video_url, usage}'
+```json
+{
+  "model": "wan3.0-video",
+  "input": {
+    "prompt": "Slow tracking shot through a lantern-lit night market after rain"
+  },
+  "parameters": {
+    "resolution": "720P",
+    "duration": 5
+  }
+}
 ```
 
----
+### Python 3 example for Seedance, Kling and MiniMax
 
-### 2. Python 3 (Zero External Dependencies): Submit, Poll & Reconcile Cost
-
-Works for **Seedance 2.5 / 2.0**, **Kling 4.0 / 3.0**, and **MiniMax Hailuo H3** using only Python 3's standard library (`urllib.request`, `json`, `time`).
+Save as `video_task.py`. Without arguments it previews the Seedance request offline. Use `--resume` with a verified `TASK_ID` for GET-only polling. The only action that submits a new, billable task is `--submit-paid`. It refuses to run if `TASK_ID` is set. Check the key group and account rate before using it.
 
 ```python
-#!/usr/bin/env python3
-"""Minimal zero-dependency async video submission & polling client for HopBase."""
-
-from __future__ import annotations
-
+import http.client
 import json
 import os
+import re
 import sys
 import time
-import urllib.error
-import urllib.request
 
-BASE_URL = os.environ.get("HOPBASE_BASE_URL", "https://api.hop-base.com/v1").rstrip("/")
-API_KEY = os.environ.get("HOPBASE_API_KEY", "")
-
-if not API_KEY:
-    sys.exit("Set HOPBASE_API_KEY in your environment first.")
-
-
-def api_request(method: str, path: str, body: dict | None = None) -> dict:
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(
-        f"{BASE_URL}{path}",
-        data=data,
-        method=method,
-        headers={
-            "Authorization": f"Bearer {API_KEY}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+payload = {
+    "model": "dreamina-seedance-2-5-260628",
+    "content": [
+        {
+            "type": "text",
+            "text": "An orange cat running across a sunny meadow"
+        }
+    ],
+    "duration": 5,
+    "resolution": "720p",
+    "ratio": "16:9",
+    "generate_audio": False,
+    "watermark": False
+}
 
 
-def verify_model_scope(model_id: str) -> None:
-    models = api_request("GET", "/models")
-    allowed = {m.get("id") for m in models.get("data", [])}
-    if model_id not in allowed:
-        raise RuntimeError(
-            f"Model '{model_id}' not in GET /v1/models for this key. "
-            "Check your key's attached group in the console."
-        )
-
-
-def generate_and_poll(payload: dict, poll_interval: int = 10, max_polls: int = 60) -> dict:
-    verify_model_scope(payload["model"])
+def request(method, path, data=None):
+    conn = http.client.HTTPSConnection("api.hop-base.com", timeout=30)
+    headers = {"Authorization": "Bearer " + os.environ["HOPBASE_API_KEY"],
+               "Content-Type": "application/json"}
     try:
-        created = api_request("POST", "/video/generate", payload)
-    except (OSError, ValueError) as exc:
-        raise RuntimeError("Submission unconfirmed. Check the console before retrying.") from exc
-    task_id = (created.get("task") or {}).get("id") or created.get("id") or created.get("task_id")
-    if not isinstance(task_id, str) or not task_id.strip():
-        raise RuntimeError("Missing task ID. Reconcile in the console before retrying.")
-    print(f"Submitted task_id={task_id} (model={payload['model']})")
+        conn.request(method, "/v1" + path, json.dumps(data) if data else None, headers)
+        response = conn.getresponse()
+        if not 200 <= response.status < 300:
+            raise ValueError(f"HTTP {response.status}")
+        return json.loads(response.read())
+    finally:
+        conn.close()
 
-    for attempt in range(1, max_polls + 1):
-        result = api_request("GET", f"/video/tasks/{task_id}")
+
+def checked_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"(vt|kt|mmt)[A-Za-z0-9_-]+", value):
+        sys.exit("Unconfirmed ID. Check your logs and console before retrying.")
+    return value
+
+
+def run(action):
+    if not action:
+        print("Offline preview", json.dumps(payload, indent=2))
+        return
+    if not os.environ.get("HOPBASE_API_KEY"):
+        sys.exit("Set a dedicated key privately.")
+    if action == ["--resume"]:
+        task_id = checked_id(os.environ.get("TASK_ID"))
+    elif action == ["--submit-paid"] and "TASK_ID" not in os.environ:
+        models = request("GET", "/models")
+        if payload["model"] not in {m["id"] for m in models["data"]}:
+            sys.exit("Check model access. No task submitted.")
+        created = request("POST", "/video/generate", payload)
+        task_id = checked_id((created.get("task") or created).get("id"))
+        print("Save TASK_ID=" + task_id, flush=True)
+    else:
+        sys.exit("Verify the action and TASK_ID. No task submitted.")
+
+    for attempt in range(60):
+        result = request("GET", "/video/tasks/" + task_id)
         task = result.get("task") or result
-        status = task.get("status", "unknown")
-        print(f"  poll {attempt}/{max_polls}: status={status}")
-        if status in ("completed", "failed", "cancelled"):
-            usage = result.get("usage") or {}
-            usd = usage.get("cost_usd")
-            print(
-                f"Terminal status={status} | cost_usd={usd if usd is not None else 'pending'} "
-                f"| cost_cny={usage.get('cost', 'n/a')}"
-            )
-            if status == "completed":
-                print("Outputs (download within 24h):", task.get("outputs"))
-            else:
-                print("Error payload:", task.get("error") or result.get("error"))
-            return result
-        time.sleep(poll_interval)
-
-    raise TimeoutError(f"Task {task_id} did not finish within {poll_interval * max_polls}s")
+        if task.get("id") != task_id:
+            sys.exit("Task ID mismatch. Check ownership.")
+        status = task.get("status")
+        if status in ("completed", "failed"):
+            usd = (result.get("usage") or {}).get("cost_usd")
+            if not re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", str(usd)):
+                usd = "pending verification"
+            print(task_id, status, "USD", usd, task.get("outputs"))
+            return
+        if attempt < 59:
+            time.sleep(10)
+    sys.exit("Keep the ID and resume polling later. Do not resubmit.")
 
 
 if __name__ == "__main__":
-    # Switch payload to Kling ("kling-v4") or MiniMax ("MiniMax-H3") on the same endpoint.
-    generate_and_poll(
-        {
-            "model": "dreamina-seedance-2-5-260628",
-            "content": [{"type": "text", "text": "An orange cat running across a sunny meadow"}],
-            "duration": 5,
-            "resolution": "720p",
-            "ratio": "16:9",
-            "generate_audio": False,
-            "watermark": False,
-        }
-    )
+    try:
+        run(sys.argv[1:])
+    except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, AttributeError):
+        sys.exit("Unconfirmed result. Check your key, original task and Usage. Do not resubmit.")
 ```
 
 ---

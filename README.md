@@ -54,11 +54,29 @@ I may earn a commission on eligible purchases through this link. Your price stay
 [Backup link without UTM, same referral code](https://api.hop-base.com/login?tab=register&inv=d8cb8ays) · [Standard sign-in without a referral](https://api.hop-base.com/login)<br>
 Before paying, check the minimum, fee and amount credited on **Recharge**. Reconcile the first request in **Usage** before running another batch.
 
+## Did the server accept my video request?
+
+If you have the original Kling ID, use [GET-only polling](docs/video-api-pricing-2026.md#check-a-kling-task) to check the existing job. If you lost it, match the original request to a task in your logs and console. Even one new task in a shared account can belong to someone else.
+
+Preview a five-second request locally with Bash and `jq`. Older copies ignored flags and could submit a paid task. Copy the full block to preview without a key or network call.
+
+```bash
+script=configs/kling-v4-async-video.sh
+if grep -q "^# --resume " "$script"
+then
+  bash "$script" --preview
+else
+  echo "Update the script first." >&2
+fi
+```
+
+Run `bash test/kling-offline.sh` for a local check with a fake cURL client. The [video guide](docs/video-api-pricing-2026.md#async-starter-snippets) separates checking a job from paying for a new one. A missing terminal charge stays pending until you reconcile it in Usage.
+
 ## Catalog and integration guides
 
 | Resource | What It Covers |
 | --- | --- |
-| [`docs/video-api-pricing-2026.md`](docs/video-api-pricing-2026.md) | Live-synced **Video Generation API Pricing Matrix** (Seedance 2.5/2.0, Kling 4.0/3.0/Avatar/Lip Sync, Wan 3.0 & HappyHorse 1.1, MiniMax Hailuo H3) + copy-paste zero-dependency Python 3 & cURL async polling snippets with `usage.cost_usd` reconciliation |
+| [`docs/video-api-pricing-2026.md`](docs/video-api-pricing-2026.md) | Dated **Video Generation API Pricing Matrix** (Seedance 2.5/2.0, Kling 4.0/3.0/Avatar/Lip Sync, Wan 3.0 & HappyHorse 1.1, MiniMax Hailuo H3) + Python 3 and cURL polling examples with `usage.cost_usd` reconciliation |
 | [`docs/coding-agent-429-failover.md`](docs/coding-agent-429-failover.md) | **Model access and 429 / 529 troubleshooting** for **Claude Code** (including the `ANTHROPIC_BASE_URL` no-`/v1` gotcha), **Codex CLI**, **Cursor**, and **OpenCode**, plus live Frontier Coding LLM pricing & DeepSeek V4.1 Flash off-peak schedule |
 | [`scripts/sync_catalog_pricing.py`](scripts/sync_catalog_pricing.py) | Zero-dependency Python 3 stdlib script that fetches public `GET https://api.hop-base.com/api/v1/models/pricing` (no API key needed) and emits or refreshes UTC-timestamped Markdown pricing tables |
 
@@ -278,7 +296,7 @@ All templates are strictly aligned with HopBase's machine-readable integration c
 | [`configs/codex-and-openai.env.example`](configs/codex-and-openai.env.example) | Codex CLI & OpenAI SDK | `OPENAI_BASE_URL=https://api.hop-base.com/v1` (`wire_api = "responses"` for Codex CLI) |
 | [`configs/deepseek-harness-dsh.json`](configs/deepseek-harness-dsh.json) | DeepSeek Harness (`dsh`) | Includes `deepseek-v4.1-flash-1214` (Dec 2026 release) and `deepseek-v4.1-flash-1017-sg` (Singapore DC + off-peak half-price schedule) |
 | [`configs/magpie-fallback.json`](configs/magpie-fallback.json) | Illustrative routing policy | Automatic replay starts disabled. Review provider rules before enabling a route. |
-| [`configs/kling-v4-async-video.sh`](configs/kling-v4-async-video.sh) | Kling Video & Digital Human | `POST /v1/video/generate` (`kling-v4` / `kling-avatar`) + `GET /v1/video/tasks/{task_id}` polling + `usage.cost_usd` cost reconciliation |
+| [`configs/kling-v4-async-video.sh`](configs/kling-v4-async-video.sh) | Kling Video & Digital Human | Offline preview, model lookup and GET-only polling. Only `--submit-paid` can create a new task. |
 
 ---
 

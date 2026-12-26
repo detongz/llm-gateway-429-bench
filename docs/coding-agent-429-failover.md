@@ -19,7 +19,7 @@ JSON
 The CLI preserves the two-second hint but returns `retryCandidate: false`. See the [monthly cap and temporary limit examples](../README.md#diagnose-a-429-offline).
 
 **Optional HopBase registration**<br>
-[Create an account](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=docs&utm_campaign=github_tools_oss&utm_content=coding_agent_429) · Check Terms → Google / GitHub 1-click.<br>
+[Create an account](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=docs&utm_campaign=github_tools_oss&utm_content=coding_agent_429). On Create account, enter your email and the six-digit verification code. Review the terms and check the box if you agree, then select Next.<br>
 I may earn a commission on eligible purchases through this link. Your price stays the same.<br>
 [Backup link without UTM, same referral code](https://api.hop-base.com/login?tab=register&inv=d8cb8ays) · [Standard sign-in without a referral](https://api.hop-base.com/login)<br>
 Before paying, check the minimum, fee and amount credited on **Recharge**. Reconcile the first request in **Usage** before running another batch.

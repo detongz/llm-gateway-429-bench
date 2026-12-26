@@ -1,15 +1,65 @@
 # llm-gateway-429-bench
 
-Zero-dependency Node.js 18+ CLI & Python 3 catalog sync tool for verifying **LLM gateway TTFT (Time To First Token)**, **SSE streaming integrity**, **HTTP 429 / 529 Pre-TTFT failover classification**, **API key scope (`GET /v1/models`)**, and **live public model pricing** from your own host or VPC—paired with sanitized multi-model coding-agent failover recipes (**Claude Code, Codex CLI, Cursor, OpenCode, DeepSeek Harness `dsh`, Magpie-style routing**) and **2026 Video Generation API pricing & async starter snippets** (**Seedance 2.5/2.0, Kling 4.0/Avatar, Alibaba Wan 3.0 & HappyHorse 1.1, MiniMax Hailuo H3**).
+**Did your agent hit a monthly spend cap or a temporary rate limit?** Classify an HTTP error locally in Node.js 18+ without an API key. You can also check model access without generating anything.
 
-> **Partner disclosure & top-up note:** `bench.mjs` works with any OpenAI- or Anthropic-compatible gateway (no referral required). [Register on HopBase (partner link)](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=github_tools_oss&utm_content=llm_gateway_429_bench) — **Check Terms → Google / GitHub 1-click** · Backup link without UTM (same invite code): [api.hop-base.com/login?tab=register&inv=d8cb8ays](https://api.hop-base.com/login?tab=register&inv=d8cb8ays) · Prefer no referral code? Use [Standard sign-in](https://api.hop-base.com/login). Disclosure: I may earn a referral commission on eligible purchases through this partner link, at no extra cost to you (your prices and billing are unchanged; no commission is earned merely from signup). Free checks (`GET /v1/models` and the public pricing catalog) cost **$0**; before funding a paid run, check your live console **Recharge** page for credited amount, payment-method fee, and minimum top-up threshold (a past Dec 23, 2026 checkout preview showed a $10 minimum deposit / $10.67 by card including a $0.67 fee; live terms and fees vary; no free trial credit is promised).
+## Diagnose a 429 offline
 
-## New in `v0.2.0`: Live Catalog Pricing & Failover Guides
+From the repository root, try these two simulated responses. Each reads one JSON object from stdin. Both run entirely on your machine.
+
+```sh
+node bench.mjs --diagnose <<'JSON'
+{
+  "status": 429,
+  "error": {
+    "type": "rate_limit_error",
+    "details": {
+      "error_code":
+        "enforced_spend_limit_reached"
+    }
+  }
+}
+JSON
+```
+
+**Result · `spend_limit_reached`.** Pause the run and check the organization’s limit and reset time. Retrying on a timer wastes attempts.
+
+```sh
+node bench.mjs --diagnose <<'JSON'
+{
+  "status": 429,
+  "headers": {"Retry-After": "2"},
+  "error": {"type": "rate_limit_error"}
+}
+JSON
+```
+
+**Result · `429_rate_limit` with `retryAfterSeconds: 2`.** Wait at least two seconds. Only consider another attempt if the operation can safely repeat and the retry budget allows it.
+
+A Claude API `429` can indicate a monthly cap or a temporary limit. The [Claude rate limit guide](https://platform.claude.com/docs/en/api/rate-limits) documents `error.details.error_code` for the monthly cap. A missing `Retry-After` header alone leaves the cause open. See the [decision table](#when-to-pause-a-request) for other errors. Use only redacted metadata. Omit keys, prompts and authorization headers.
+
+## Check your model before a paid benchmark
+
+With your own key already set in `LLM_API_KEY` and the intended provider in `LLM_BASE_URL`, run the following. Replace `MODEL_ID` with an exact model name.
+
+```sh
+node bench.mjs --models-only \
+  --model MODEL_ID --json
+```
+
+This mode makes one `GET /v1/models` and sends no generation requests. Check `modelInKeyScope`. A missing ID calls for checking the base URL, model name and key group. A listed ID confirms visibility only. **Regular benchmark mode sends two generation requests per iteration** and may incur charges even if the first request fails.
+
+**Optional HopBase registration**<br>
+[Create an account](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=github_tools_oss&utm_content=llm_gateway_429_bench) · Check Terms → Google / GitHub 1-click.<br>
+I may earn a commission on eligible purchases through this link. Your price stays the same.<br>
+[Backup link without UTM, same referral code](https://api.hop-base.com/login?tab=register&inv=d8cb8ays) · [Standard sign-in without a referral](https://api.hop-base.com/login)<br>
+Before paying, check the minimum, fee and amount credited on **Recharge**. Reconcile the first request in **Usage** before running another batch.
+
+## Catalog and integration guides
 
 | Resource | What It Covers |
 | --- | --- |
 | [`docs/video-api-pricing-2026.md`](docs/video-api-pricing-2026.md) | Live-synced **Video Generation API Pricing Matrix** (Seedance 2.5/2.0, Kling 4.0/3.0/Avatar/Lip Sync, Wan 3.0 & HappyHorse 1.1, MiniMax Hailuo H3) + copy-paste zero-dependency Python 3 & cURL async polling snippets with `usage.cost_usd` reconciliation |
-| [`docs/coding-agent-429-failover.md`](docs/coding-agent-429-failover.md) | Zero-fluff **3-line `.env` 429/529 failover recipes** for **Claude Code** (including the `ANTHROPIC_BASE_URL` no-`/v1` gotcha), **Codex CLI**, **Cursor**, and **OpenCode**, plus live Frontier Coding LLM pricing & DeepSeek V4.1 Flash off-peak schedule |
+| [`docs/coding-agent-429-failover.md`](docs/coding-agent-429-failover.md) | **Model access and 429 / 529 troubleshooting** for **Claude Code** (including the `ANTHROPIC_BASE_URL` no-`/v1` gotcha), **Codex CLI**, **Cursor**, and **OpenCode**, plus live Frontier Coding LLM pricing & DeepSeek V4.1 Flash off-peak schedule |
 | [`scripts/sync_catalog_pricing.py`](scripts/sync_catalog_pricing.py) | Zero-dependency Python 3 stdlib script that fetches public `GET https://api.hop-base.com/api/v1/models/pricing` (no API key needed) and emits or refreshes UTC-timestamped Markdown pricing tables |
 
 ```bash
@@ -36,13 +86,15 @@ When running coding agents (Claude Code, Codex CLI, DeepSeek Harness) or product
 2. **Explicit `429`/`529` vs. ambiguous pre-TTFT timeout/`5xx` vs. mid-stream interruption**: An explicit `429` (`user_concurrency_limit`, `apikey_concurrency_limit`, or upstream rate limit) or `529` can only be retried or failed over when the call is safe to retry, `Retry-After` is respected, and retry budget allows; an ambiguous pre-first-token timeout or `5xx` is **not** automatically safe to blind-retry (upstream may already have accepted the job — check acceptance and billing first); and a stream truncated after partial tokens or tool calls must never be silently replayed.
 3. **Protocol surface gotchas**: Anthropic Messages expects `ANTHROPIC_BASE_URL` **without** `/v1`, while OpenAI Chat Completions and Codex Responses API expect `OPENAI_BASE_URL` **with** `/v1`.
 
-`bench.mjs` uses **only Node.js 18+ built-ins** (`fetch`, `AbortController`, `node:perf_hooks`)—no `npm install`, no hidden telemetry, and **no fabricated benchmark numbers or SLA promises**. Every number comes directly from your own network path.
+`bench.mjs` uses **only Node.js 18+ built-ins** (`fetch`, `AbortSignal`, `node:perf_hooks`)—no `npm install`, no hidden telemetry, and **no fabricated benchmark numbers or SLA promises**. Every number comes directly from your own network path.
 
 ---
 
-## Quick Start: Benchmarking Claude Code & OpenAI-Compatible Gateways
+## Live benchmarks for Claude Code and OpenAI gateways
 
-Zero `npm install`, zero telemetry, **Node.js 18+** built-ins only (`fetch`, `AbortController`, `node:perf_hooks`). Works against **any** OpenAI-compatible or Anthropic-compatible gateway.
+These probes can incur charges. Three runs issue six generation requests. Use `--models-only` first.
+
+Zero `npm install`, zero telemetry, **Node.js 18+** built-ins only (`fetch`, `AbortSignal`, `node:perf_hooks`). Works against **any** OpenAI-compatible or Anthropic-compatible gateway.
 
 ### Protocol Base URL Gotcha (Top Cause of HTTP 404)
 
@@ -94,67 +146,28 @@ LLM_API_KEY="sk-provider-b" LLM_BASE_URL="https://api.other-gateway.example/v1" 
 
 ---
 
-## First-Request 429 vs. Ambiguous Pre-TTFT Timeout/5xx vs. Mid-Stream Interruption
+## When to pause a request
 
-When a coding agent (Claude Code, Codex CLI, DeepSeek Harness) hits an error on its first request, **do not treat every pre-first-token error as automatically safe to fail over**:
+| Evidence | Next step |
+| --- | --- |
+| `error.details.error_code` equals `enforced_spend_limit_reached` | Pause. Check the organization’s spending tier and reset time. |
+| `402`, `insufficient_quota` or `x-should-retry: false` | Check account and provider limits. Hold retries even if a wait value is present. |
+| HTTP `429` or `529` with a valid `Retry-After` and no stop signal | Observe the delay. Check whether the call can be repeated safely before scheduling a bounded retry. |
+| `429` or `529` without a usable wait value | Check the provider’s usage panel and reason code. Avoid guessing how long to sleep. |
+| Timeout, disconnect, `408` or other `5xx`, even before the first token | Match the request ID to server logs and usage. A response can go missing after acceptance. |
+| Partial text or a tool call, then a stream error or missing end marker | Reconcile any external effects and recorded usage before continuing. |
 
-| Failure Mode | Stream State | Safe Action | How Current `bench.mjs` Classifies It |
-| --- | --- | --- | --- |
-| **Explicit HTTP `429` / `529`** (`user_concurrency_limit`, `apikey_concurrency_limit`, rate limit, overload) | Rejected before token output | Retry or fail over **only when the request is safe/idempotent, you honor `Retry-After`, and you stay within a bounded retry budget** | Parses `Retry-After`, OpenAI `error.code`, and Anthropic `error.type`; sets `preTtftFailoverSafe: true` |
-| **Ambiguous pre-first-token client timeout / `408` / network drop / `5xx`** | Zero tokens observed by client *(server acceptance unknown)* | **NOT automatically safe to fail over or blind-retry.** Upstream may already have accepted or executed the request — inspect `x-request-id` / task list and console Usage (`usage.cost_usd`) before re-sending non-idempotent or billable calls | Note: current `bench.mjs` (`classifyOutcome`) still sets `preTtftFailoverSafe: true` because `receivedFirstToken === false`; treat that flag as **zero client tokens observed**, not proof of non-execution or non-billing |
-| **Mid-stream failure after partial tokens or tool calls** (reset, stream error, missing `[DONE]` / `message_stop`) | Partial text or tool-call deltas already emitted | **Do NOT silently retry or fail over** — surface the error and reconcile side effects before re-running | Sets `preTtftFailoverSafe: false` (`interrupted_after_ttft` / `streamComplete: false`) |
+**Migration for JSON consumers.** `diagnosis.retryCandidate` means “review this wait hint.” The benchmark never schedules a retry. The legacy `preTtftFailoverSafe` stays false and `preTtftFailoverCandidates` stays zero. Use `summary.retryCandidates` to count wait hints that passed the checks. See [Claude API error handling](https://platform.claude.com/docs/en/api/errors) for provider-specific guidance.
 
-> **Do not confuse offline tests or automatic retries with actual charges:** A local mock run costs `$0` and hits no upstream; on live gateways, a rejected `429` is unbilled, whereas an accepted retry/failover after an ambiguous timeout can be billed separately. Always verify actual spend in non-streaming `usage.cost_usd` or Console → Usage CSV (for SSE streams).
+<a id="offline-0-self-check-no-api-key-loopback-only"></a>
 
-### Offline `$0` Self-Check (No API Key, Loopback Only)
+### Offline self-check
 
-Verify how `bench.mjs` parses `429` + `Retry-After`, an ambiguous pre-TTFT `504`, and a mid-stream error locally against `127.0.0.1` (`$0`, zero external calls):
-
-```bash
-node --input-type=module -e '
-import http from "node:http";
-import { spawn } from "node:child_process";
-
-let n = 0;
-const srv = http.createServer((req, res) => {
-  n += 1;
-  if (n === 1) {
-    res.writeHead(429, { "Content-Type": "application/json", "Retry-After": "2" });
-    return res.end(JSON.stringify({ error: { code: "user_concurrency_limit", type: "rate_limit_error", message: "Concurrency cap" } }));
-  }
-  if (n === 2) {
-    res.writeHead(504, { "Content-Type": "application/json" });
-    return res.end(JSON.stringify({ error: { type: "server_error", message: "Gateway timeout before first token" } }));
-  }
-  if (n === 3) {
-    res.writeHead(502, { "Content-Type": "application/json" });
-    return res.end(JSON.stringify({ error: { type: "server_error", message: "Bad gateway" } }));
-  }
-  res.writeHead(200, { "Content-Type": "text/event-stream" });
-  res.write("data: " + JSON.stringify({ choices: [{ delta: { content: "partial " } }] }) + "\n\n");
-  res.write("data: " + JSON.stringify({ error: { type: "server_error", message: "Mid-stream reset" } }) + "\n\n");
-  res.end();
-});
-await new Promise((r) => srv.listen(0, "127.0.0.1", r));
-const { port } = srv.address();
-const child = spawn(process.execPath, [
-  "bench.mjs", "--skip-models", "--base-url", `http://127.0.0.1:${port}/v1`,
-  "--model", "mock-model", "--runs", "2", "--json",
-], { env: { ...process.env, LLM_API_KEY: "mock-offline-key" } });
-let out = "";
-child.stdout.on("data", (d) => (out += d));
-await new Promise((r) => child.on("close", r));
-srv.close();
-for (const it of JSON.parse(out).iterations) {
-  console.log("run", it.run, "nonStream:", it.nonStreaming.status, it.nonStreaming.diagnosis.category, "retryAfter:", it.nonStreaming.retryAfter?.seconds, "preTtftFlag:", it.nonStreaming.diagnosis.preTtftFailoverSafe);
-  console.log("run", it.run, "stream:", it.streaming.status, it.streaming.streamStatus || it.streaming.diagnosis.category, "ttftMs:", it.streaming.ttftMs, "preTtftFlag:", it.streaming.diagnosis.preTtftFailoverSafe);
-}
-'
+```sh
+node --test test/diagnostics.test.mjs
 ```
 
-*(See [`docs/coding-agent-429-failover.md`](docs/coding-agent-429-failover.md) for 3-line `.env` failover templates for Claude Code, Codex CLI, Cursor, and OpenCode.)*
-
----
+The tests replace the network client in memory. They cover spend caps, overloads, missing headers, timeouts and interrupted tool streams. See the [coding agent guide](docs/coding-agent-429-failover.md) for provider setup.
 
 ## Dec 2026 Verified LLM Pricing Snapshot (Live API, `2026-12-21`)
 
@@ -187,8 +200,8 @@ Official USD **per 1M tokens** synced directly from `GET https://api.hop-base.co
 | --- | --- |
 | **Key Scope (`GET /models`)** | HTTP status, discovery latency, model count visible to the key, and whether `--model` is inside the key's allowlist |
 | **Non-Streaming Probe** | End-to-end client latency (ms), HTTP status, `x-request-id`, response model ID, and usage object |
-| **Streaming SSE Probe** | Client-side **TTFT** (first text or `reasoning_content` / `thinking` delta), total stream duration, chunk count, and stream termination (`[DONE]` / `finish_reason` / `message_stop`) |
-| **429 / 529 & Error Diagnostics** | Parses `Retry-After` (seconds or HTTP-date), OpenAI `error.code` / `error.type`, and Anthropic `error.type`; sets `preTtftFailoverSafe: true` whenever a `429`, `529`, `5xx`, or timeout occurs before any client token arrives (interpret this as zero tokens observed — for ambiguous timeouts/`5xx`, verify upstream acceptance and billing before retrying or failing over) |
+| **Streaming SSE Probe** | Client-side **TTFT** (first text or `reasoning_content` / `thinking` delta), total stream duration, chunk count, and stream termination (`[DONE]` / `message_stop`) |
+| **429 / 529 & Error Diagnostics** | Inspects HTTP status, nested spend-cap codes, `x-should-retry` and `Retry-After`. Flags conditional waits for manual review. |
 
 ---
 
@@ -241,7 +254,7 @@ console.log(all.filter(m => m.id === "deepseek-v4.1-flash-1214" || m.id === "kli
 
 #### Reproducing a Full Streaming TTFT + 429 Test
 
-To measure real authenticated model-generation **TTFT**, SSE `[DONE]` / `message_stop` integrity, and **HTTP 429 / 529 Pre-TTFT failover classification** from your own network path, create an API key on your gateway of choice (see [Console Access and Disclosure](#console-access-and-disclosure) below for HopBase partner and standard sign-in links, or use any other OpenAI/Anthropic-compatible gateway) and run:
+To measure real authenticated model-generation **TTFT**, SSE `[DONE]` / `message_stop` integrity, and **HTTP 429 / 529 diagnostics** from your own network path, create an API key on your gateway of choice (see [Console Access and Disclosure](#console-access-and-disclosure) below for HopBase partner and standard sign-in links, or use any other OpenAI/Anthropic-compatible gateway) and run:
 
 ```bash
 # OpenAI-compatible streaming TTFT + 429/529 check (5 iterations, JSON output)
@@ -264,7 +277,7 @@ All templates are strictly aligned with HopBase's machine-readable integration c
 | [`configs/claude-code.env.example`](configs/claude-code.env.example) | Claude Code | `ANTHROPIC_BASE_URL=https://api.hop-base.com` (**no `/v1`**) + optional MCP server registration |
 | [`configs/codex-and-openai.env.example`](configs/codex-and-openai.env.example) | Codex CLI & OpenAI SDK | `OPENAI_BASE_URL=https://api.hop-base.com/v1` (`wire_api = "responses"` for Codex CLI) |
 | [`configs/deepseek-harness-dsh.json`](configs/deepseek-harness-dsh.json) | DeepSeek Harness (`dsh`) | Includes `deepseek-v4.1-flash-1214` (Dec 2026 release) and `deepseek-v4.1-flash-1017-sg` (Singapore DC + off-peak half-price schedule) |
-| [`configs/magpie-fallback.json`](configs/magpie-fallback.json) | Subscription + Gateway Fallback | Pre-TTFT `429`/`529`/`5xx` failover chain from primary upstream to HopBase |
+| [`configs/magpie-fallback.json`](configs/magpie-fallback.json) | Illustrative routing policy | Automatic replay starts disabled. Review provider rules before enabling a route. |
 | [`configs/kling-v4-async-video.sh`](configs/kling-v4-async-video.sh) | Kling Video & Digital Human | `POST /v1/video/generate` (`kling-v4` / `kling-avatar`) + `GET /v1/video/tasks/{task_id}` polling + `usage.cost_usd` cost reconciliation |
 
 ---
@@ -285,12 +298,12 @@ All templates are strictly aligned with HopBase's machine-readable integration c
 
 ## Console Access and Disclosure
 
-- **Console Sign-In (HopBase, optional)**: Create an account / get an API key via the [HopBase partner registration link](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=github_tools_oss&utm_content=llm_gateway_429_bench) (**Check Terms → Google / GitHub 1-click**).
-  - **Backup link without UTM (same invite code `d8cb8ays`):** [https://api.hop-base.com/login?tab=register&inv=d8cb8ays](https://api.hop-base.com/login?tab=register&inv=d8cb8ays)
-  - **Neutral option (no referral code):** [Standard sign-in](https://api.hop-base.com/login)
-  - **Disclosure:** I may earn a referral commission on eligible purchases through this partner link, at no extra cost to you (your pricing and billing are unchanged; no commission is earned merely from signup).
-  - **Free first**: `GET /v1/models` (key scope check) and `GET https://api.hop-base.com/api/v1/models/pricing` (public catalog) cost **$0** and generate nothing.
-  - **Pre-funding fee & threshold check**: Before adding funds for a paid run, check your live console **Recharge** page for current credited amount, payment-method fee, and minimum top-up threshold (a past Dec 23, 2026 card checkout preview showed a $10 minimum deposit / $10.67 charged by card including a $0.67 fee; live terms and fees vary by account and payment method, separate from per-token / per-second generation charges; no free trial credit is promised).
+**Optional HopBase registration**<br>
+[Create an account](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=github_tools_oss&utm_content=llm_gateway_429_bench) · Check Terms → Google / GitHub 1-click.<br>
+I may earn a commission on eligible purchases through this link. Your price stays the same.<br>
+[Backup link without UTM, same referral code](https://api.hop-base.com/login?tab=register&inv=d8cb8ays) · [Standard sign-in without a referral](https://api.hop-base.com/login)<br>
+Before paying, check the minimum, fee and amount credited on **Recharge**. Reconcile the first request in **Usage** before running another batch.
+
 - **Gateway Agnostic**: `bench.mjs` works with **any** OpenAI-compatible or Anthropic-compatible API endpoint by changing `LLM_BASE_URL` and `LLM_API_KEY`.
 - **No Fabricated Metrics**: This repository intentionally ships zero fabricated LLM streaming TTFT benchmarks, 429 rates, or uptime SLA claims. The public snapshot above records only unauthenticated TLS/HTTP TTFB and live catalog metadata with an exact UTC timestamp and reproduction commands. Always run `bench.mjs` from your own target deployment region and inspect your own `GET /v1/models` and console usage records.
 

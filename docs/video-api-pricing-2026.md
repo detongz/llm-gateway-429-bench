@@ -1,16 +1,20 @@
-# Video Generation API Pricing & Async Integration Guide (2026 Live Catalog)
+# Video API pricing and first-charge reconciliation
 
-Live, reproducible pricing matrix and copy-paste asynchronous starter code for multi-vendor AI video generation APIs available on **HopBase** — covering **ByteDance Seedance 2.5 / 2.0**, **Kuaishou Kling 4.0 / 3.0 / Digital Human & Lip Sync**, **Alibaba Wan 3.0 & HappyHorse 1.1**, and **MiniMax Hailuo H3**.
+A per-second quote and a token price need a common unit. Compare the same model, duration, resolution, aspect ratio and reference settings. Use the same acceptance test for each clip.
 
-> **Transparent Disclosure**:
-> - Partner / referral signup link: [https://api.hop-base.com/login?inv=d8cb8ays](https://api.hop-base.com/login?inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=github_tools_oss&utm_content=llm_gateway_429_bench) *(partner disclosure: using this referral link does not change your pricing or billing terms)*
-> - Official direct pricing page: [https://hop-base.com/pricing](https://hop-base.com/pricing)
-> - Official machine-readable contract: [https://hop-base.com/llms.txt](https://hop-base.com/llms.txt)
-> - Live public pricing JSON (no auth required): [https://api.hop-base.com/api/v1/models/pricing](https://api.hop-base.com/api/v1/models/pricing)
+**Worked example using simulated charges.** Two five-second renders settle at `$1.10` each. If one passes review, the cost per approved clip is `$2.20`. If both pass, it is `$1.10`. If either charge is missing, leave the comparison pending. Count each distinct task once.
+
+[Open the five-second calculator](https://detongz.github.io/video-api-cost-calculator/?models=dreamina-seedance-2-5-260628&tiers=720p_no_ref&sec=5&clips=2) to compare an estimate with your settled bill. The [public catalog](https://api.hop-base.com/api/v1/models/pricing) lists prices. Check the account’s actual charge in Usage.
+
+**Optional HopBase registration**<br>
+[Create an account](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=docs&utm_campaign=github_tools_oss&utm_content=video_first_charge) · Check Terms → Google / GitHub 1-click.<br>
+I may earn a commission on eligible purchases through this link. Your price stays the same.<br>
+[Backup link without UTM, same referral code](https://api.hop-base.com/login?tab=register&inv=d8cb8ays) · [Standard sign-in without a referral](https://api.hop-base.com/login)<br>
+Before paying, check the minimum, fee and amount credited on **Recharge**. Reconcile the first request in **Usage** before running another batch.
 
 ---
 
-## Refresh This Table From the Live API
+## Refresh the catalog snapshot
 
 Never trust stale blog tables. Re-generate the pricing matrix below directly from the live endpoint with zero external dependencies (Python 3 stdlib only):
 
@@ -110,19 +114,21 @@ Endpoint: `POST /v1/video/generate` → poll `GET /v1/video/tasks/{task_id}`
 
 | Model Family | Submit Endpoint | Poll Endpoint | Terminal Status Field | Billing Unit | Key Gotchas |
 | --- | --- | --- | --- | --- | --- |
-| **Seedance 2.5 / 2.0** | `POST /v1/video/generate` | `GET /v1/video/tasks/{task_id}` | `status` (`completed` / `failed`) | Per 1M video tokens (or per second for `-sr`) | China (`doubao-seedance-*`) and overseas (`dreamina-seedance-*`) use separate group keys. Seedance 2.0 real-person reference images must be uploaded via `POST /v1/sd/assets` and referenced as `asset://asset-id`; Seedance 2.5 has no asset route and requires public HTTP(S) URLs. |
+| **Seedance 2.5 / 2.0** | `POST /v1/video/generate` | `GET /v1/video/tasks/{task_id}` | `task.status` (or top-level `status`) | Per 1M video tokens (or per second for `-sr`) | China (`doubao-seedance-*`) and overseas (`dreamina-seedance-*`) use separate group keys. Seedance 2.0 real-person reference images must be uploaded via `POST /v1/sd/assets` and referenced as `asset://asset-id`; Seedance 2.5 has no asset route and requires public HTTP(S) URLs. |
 | **Kling 4.0 / 3.0 / Avatar / Lip Sync** | `POST /v1/video/generate` | `GET /v1/video/tasks/{task_id}` | `status` (`completed` / `failed`) | Per output second | `kling-avatar` takes 1–5 portrait images + 1 audio source (`extra.sound_file` or `extra.audio_id`) and **rejects `duration`**. `kling-lip-sync` requires `POST /v1/kling/faces` first. |
 | **MiniMax Hailuo H3 / H3-Max / SelfHosted** | `POST /v1/video/generate` | `GET /v1/video/tasks/{task_id}` | `status` (`completed` / `failed`) | Per output second | Exact IDs (`MiniMax-H3`, `MiniMax-H3-Max`, `MiniMax-H3-SelfHosted`, `MiniMax-H3-SelfHosted-Lite`); no aliases. `MiniMax-H3-Max` supports `480P` / `768P` (no `2K`); `MiniMax-H3-SelfHosted` supports `480P`–`4K` (3–6 min typical render). |
 | **Alibaba Wan 3.0 & HappyHorse 1.1** | `POST /api/v1/services/aigc/video-generation/video-synthesis` | `GET /api/v1/tasks/{task_id}` | `output.task_status` (`SUCCEEDED` / `FAILED`) | Per output second | Mirrors official Alibaba API paths directly so official SDK code migrates by changing only base URL and key. |
 
 **Important Operational Rules (from `llms.txt`)**:
 - **24-hour signed output URLs**: HopBase-hosted result links in `outputs` and `source_outputs` expire **24 hours after task completion** (HTTP `410` after). Download and persist results to your own object storage immediately.
-- **Per-task cost reconciliation**: Once an async task reaches a terminal state, `GET /v1/video/tasks/{task_id}` and `GET /api/v1/tasks/{task_id}` include top-level `usage.cost_usd` (actual USD deducted from balance) and `usage.cost` (CNY equivalent). Unbilled failed tasks report `usage.cost_usd: 0`.
+- **Per-task cost reconciliation**. Check terminal `usage.cost_usd` once for each distinct ID. The account rate is already included. `usage.cost` represents the same amount in CNY. Keep missing charges pending and distinguish a confirmed zero from an absent field.
 - **Key scope verification**: Always call `GET https://api.hop-base.com/v1/models` with your key first; requesting a model outside your key's attached group returns HTTP `404 model_not_found`.
 
 ---
 
-## Copy-Paste Async Starter Snippets
+## Async starter snippets
+
+**Live submissions may cost money.** After losing a POST response, avoid re-running the snippet. Check the [task list](https://hop-base.com/en/docs/media/seedance#task-list), logs and console. A lone match can belong to another worker. If you have a verified ID, resume with a GET. Try the [offline shared-account example](https://detongz.github.io/seedance-2-5-safe-polling/#offline-check) first.
 
 ### 1. cURL: Unified Video API (Seedance 2.5 / Kling 4.0 / MiniMax Hailuo H3)
 
@@ -131,8 +137,8 @@ Endpoint: `POST /v1/video/generate` → poll `GET /v1/video/tasks/{task_id}`
 ```bash
 export HOPBASE_API_KEY="sk-your-seedance-group-key"
 
-# 1) Submit async task
-TASK_ID=$(curl -fsSL https://api.hop-base.com/v1/video/generate \
+# 1) Submit once. If the response is lost, check the original job.
+if TASK_ID=$(curl -fsS https://api.hop-base.com/v1/video/generate \
   -H "Authorization: Bearer $HOPBASE_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -143,13 +149,15 @@ TASK_ID=$(curl -fsSL https://api.hop-base.com/v1/video/generate \
     "ratio": "16:9",
     "generate_audio": false,
     "watermark": false
-  }' | jq -r '.id // .task.id // .task_id')
-
-echo "Submitted task_id: $TASK_ID"
-
-# 2) Poll until completed or failed, then inspect usage.cost_usd & outputs
-curl -fsSL "https://api.hop-base.com/v1/video/tasks/${TASK_ID}" \
-  -H "Authorization: Bearer $HOPBASE_API_KEY" | jq '{status, usage, outputs}'
+  }' | jq -er '(.task.id // .id // .task_id) | strings | select(test("[^[:space:]]"))'); then
+  echo "Submitted task_id: $TASK_ID"
+  # 2) Save this ID. Repeat only this GET until a terminal status.
+  curl -fsS "https://api.hop-base.com/v1/video/tasks/${TASK_ID}" \
+    -H "Authorization: Bearer $HOPBASE_API_KEY" |
+    jq '{status: (.task.status // .status), usage, outputs: (.task.outputs // .outputs)}'
+else
+  echo "No confirmed ID. Check existing tasks before doing anything else." >&2
+fi
 ```
 
 #### MiniMax Hailuo H3 (`MiniMax-H3`)
@@ -211,6 +219,8 @@ Works for **Seedance 2.5 / 2.0**, **Kling 4.0 / 3.0**, and **MiniMax Hailuo H3**
 #!/usr/bin/env python3
 """Minimal zero-dependency async video submission & polling client for HopBase."""
 
+from __future__ import annotations
+
 import json
 import os
 import sys
@@ -253,26 +263,31 @@ def verify_model_scope(model_id: str) -> None:
 
 def generate_and_poll(payload: dict, poll_interval: int = 10, max_polls: int = 60) -> dict:
     verify_model_scope(payload["model"])
-    created = api_request("POST", "/video/generate", payload)
-    task_id = created.get("id") or (created.get("task") or {}).get("id") or created.get("task_id")
-    if not task_id:
-        raise RuntimeError(f"Missing task_id in response: {created}")
+    try:
+        created = api_request("POST", "/video/generate", payload)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Submission unconfirmed. Check the console before retrying.") from exc
+    task_id = (created.get("task") or {}).get("id") or created.get("id") or created.get("task_id")
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise RuntimeError("Missing task ID. Reconcile in the console before retrying.")
     print(f"Submitted task_id={task_id} (model={payload['model']})")
 
     for attempt in range(1, max_polls + 1):
         result = api_request("GET", f"/video/tasks/{task_id}")
-        status = result.get("status", "unknown")
+        task = result.get("task") or result
+        status = task.get("status", "unknown")
         print(f"  poll {attempt}/{max_polls}: status={status}")
         if status in ("completed", "failed", "cancelled"):
             usage = result.get("usage") or {}
+            usd = usage.get("cost_usd")
             print(
-                f"Terminal status={status} | cost_usd={usage.get('cost_usd', 'n/a')} "
+                f"Terminal status={status} | cost_usd={usd if usd is not None else 'pending'} "
                 f"| cost_cny={usage.get('cost', 'n/a')}"
             )
             if status == "completed":
-                print("Outputs (download within 24h):", result.get("outputs"))
+                print("Outputs (download within 24h):", task.get("outputs"))
             else:
-                print("Error payload:", result.get("error"))
+                print("Error payload:", task.get("error") or result.get("error"))
             return result
         time.sleep(poll_interval)
 

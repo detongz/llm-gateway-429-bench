@@ -1,11 +1,28 @@
-# Coding Agent 429 / 529 Failover Guide (Claude Code, Codex CLI, Cursor, OpenCode)
+# Claude API 429 errors and coding agent fallback
 
-Zero-fluff `.env` and provider config recipes to recover immediately when your primary coding-agent subscription or direct upstream hits **HTTP `429` (rate limit / concurrency cap)** or **HTTP `529` (overloaded)** — grounded strictly in HopBase's live API contract ([`https://hop-base.com/llms.txt`](https://hop-base.com/llms.txt)) and public catalog ([`https://api.hop-base.com/api/v1/models/pricing`](https://api.hop-base.com/api/v1/models/pricing)).
+A Claude API `429` can indicate a monthly cap or a temporary limit. The [Claude rate limit guide](https://platform.claude.com/docs/en/api/rate-limits) documents `error.details.error_code` for the monthly cap. A missing `Retry-After` header alone leaves the cause open.
 
-> **Transparent Disclosure**:
-> - Partner / referral link: [https://api.hop-base.com/login?inv=d8cb8ays](https://api.hop-base.com/login?inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=github_tools_oss&utm_content=llm_gateway_429_bench) *(partner disclosure: referral link; does not change your pricing or billing)*
-> - Official direct pricing & docs: [https://hop-base.com/pricing](https://hop-base.com/pricing) · [https://hop-base.com/en/docs/getting-started/ai-agent](https://hop-base.com/en/docs/getting-started/ai-agent)
-> - **Gateway Agnostic**: Every recipe and `node bench.mjs` check works with any OpenAI-compatible or Anthropic-compatible gateway by swapping the Base URL and API key.
+**First check, no network.** From the repository root, run this simulated response to see how a provider’s stop signal changes the result.
+
+```sh
+node bench.mjs --diagnose <<'JSON'
+{
+  "status": 429,
+  "headers": {
+    "Retry-After": "2",
+    "x-should-retry": "false"
+  }
+}
+JSON
+```
+
+The CLI preserves the two-second hint but returns `retryCandidate: false`. See the [monthly cap and temporary limit examples](../README.md#diagnose-a-429-offline).
+
+**Optional HopBase registration**<br>
+[Create an account](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=docs&utm_campaign=github_tools_oss&utm_content=coding_agent_429) · Check Terms → Google / GitHub 1-click.<br>
+I may earn a commission on eligible purchases through this link. Your price stays the same.<br>
+[Backup link without UTM, same referral code](https://api.hop-base.com/login?tab=register&inv=d8cb8ays) · [Standard sign-in without a referral](https://api.hop-base.com/login)<br>
+Before paying, check the minimum, fee and amount credited on **Recharge**. Reconcile the first request in **Usage** before running another batch.
 
 ---
 
@@ -40,7 +57,7 @@ ANTHROPIC_MODEL=claude-sonnet-5-5
 ```
 
 - **Key-group note (from `ai-agent` docs)**: The `Claude Max (ccmax)` group works **only** inside the Claude Code client; for SDK / HTTP / editor traffic, attach a general Claude group (e.g., Claude Max Enterprise).
-- **Verify TTFT & streaming before coding**:
+- **Check access first.** Run `node bench.mjs --models-only` with a configured key. The live benchmark below issues two potentially billable generation calls per run.
   ```bash
   LLM_API_KEY="$ANTHROPIC_AUTH_TOKEN" LLM_BASE_URL="https://api.hop-base.com" \
     node bench.mjs --protocol anthropic --model claude-sonnet-5-5 --runs 3
@@ -149,24 +166,12 @@ Minimal `opencode.json` (project root or `~/.config/opencode/opencode.json`):
 
 ---
 
-## Pre-TTFT 429 / 529 Failover Safety Rules
+## When a coding agent should pause
 
-When wiring a local proxy or router (see [`configs/magpie-fallback.json`](../configs/magpie-fallback.json)):
-
-1. **Fail over ONLY before the first token arrives (Pre-TTFT)**:
-   - Safe to switch upstream on `429` (`user_concurrency_limit`, `apikey_concurrency_limit`, upstream rate limit), `529`, or `5xx` when **zero** streamed chunks have been emitted.
-   - **Never** silently retry after partial tokens or tool calls have already streamed to the agent — that duplicates side effects.
-2. **Branch on machine-readable codes, never error messages**:
-   - OpenAI-compatible surface: `{"error": {"code": "...", "type": "..."}}` (`401 missing_api_key`, `402 insufficient_quota`, `404 model_not_found`, `429 user_concurrency_limit` / `apikey_concurrency_limit`).
-   - Anthropic Messages surface (`/v1/messages`): `{"type": "error", "error": {"type": "...", "message": "..."}}` (no `code` field; branch on HTTP status + `error.type`).
-3. **Billing on failed requests**: On HopBase, requests rejected or failed before producing output (non-empty error code) are not billed.
-4. **Verify your real network path** from your laptop or VPC:
-   ```bash
-   LLM_API_KEY="$HOPBASE_API_KEY" LLM_BASE_URL="https://api.hop-base.com/v1" \
-     node bench.mjs --model deepseek-v4.1-flash-1214 --runs 5 --json > failover-probe.json
-   ```
-
----
+1. Read the HTTP status and structured error. A tier spend cap can share `429` and `rate_limit_error` with a temporary throttle. Check `error.details.error_code` for `enforced_spend_limit_reached`. Observe [provider stop instructions](https://platform.claude.com/docs/en/api/errors) such as `x-should-retry: false`.
+2. A `429` or `529` with a wait hint and no stop signal is a reason to review. Respect the delay and cap your retries. Confirm a repeat is safe even if the client saw no text.
+3. For a timeout, another `5xx` or an interrupted stream, look up the request ID and usage. Check for partial tool effects before you retry. Leave an unconfirmed charge pending.
+4. The [routing example](../configs/magpie-fallback.json) starts with automatic retries off. Verify your router’s schema, route support and budgets before applying any rule.
 
 ## DeepSeek V4.1 Flash Off-Peak Schedule (Verified From `llms.txt`)
 

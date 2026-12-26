@@ -26,7 +26,7 @@ Usage:
   LLM_API_KEY=sk-... node bench.mjs [options]
 
 Environment variables:
-  LLM_API_KEY       Required API key for the target gateway (falls back to HOPBASE_API_KEY)
+  LLM_API_KEY       For network modes only. API key for the target gateway (falls back to HOPBASE_API_KEY)
   LLM_BASE_URL      Gateway base URL (default: ${DEFAULT_BASE_URL})
                     For --protocol anthropic, trailing /v1 is stripped automatically.
 
@@ -38,11 +38,16 @@ Options:
   --timeout <ms>            Per-request timeout in ms (default: ${DEFAULT_TIMEOUT_MS})
   --max-tokens <n>          Max output tokens per probe (default: ${DEFAULT_MAX_TOKENS})
   --prompt <text>           Minimal test prompt (default: "${DEFAULT_PROMPT}")
+  --diagnose                Read a redacted HTTP error (JSON) on stdin, no key or network
+  --models-only             Check key scope with one GET /v1/models and no generation
   --skip-models             Skip initial GET /models discovery (requires --model)
   --json                    Print structured JSON report to stdout
   -h, --help                Show this help message and exit
 
 Examples:
+  # Check key scope first. Normal benchmark mode makes TWO generation POSTs per run.
+  node bench.mjs --models-only --json
+
   # OpenAI-compatible probe against HopBase (auto-selects first model from GET /v1/models)
   LLM_API_KEY="sk-your-key" node bench.mjs
 
@@ -69,6 +74,7 @@ function parseArgs(argv) {
     maxTokens: DEFAULT_MAX_TOKENS,
     prompt: DEFAULT_PROMPT,
     skipModels: false,
+    modelsOnly: false,
     json: false,
     help: false,
   };
@@ -79,6 +85,8 @@ function parseArgs(argv) {
       opts.help = true;
     } else if (arg === '--json') {
       opts.json = true;
+    } else if (arg === '--models-only') {
+      opts.modelsOnly = true;
     } else if (arg === '--skip-models') {
       opts.skipModels = true;
     } else if (arg === '--base-url') {
@@ -100,14 +108,17 @@ function parseArgs(argv) {
     }
   }
 
+  if (argv.includes('--models-only') && (!opts.modelsOnly || opts.skipModels)) {
+    throw new Error('Use --models-only as a separate flag without --skip-models.');
+  }
   if (!['openai', 'anthropic'].includes(opts.protocol)) {
     throw new Error(`Invalid --protocol "${opts.protocol}". Use "openai" or "anthropic".`);
   }
   if (!Number.isInteger(opts.runs) || opts.runs < 1 || opts.runs > 10) {
     throw new Error('--runs must be an integer between 1 and 10.');
   }
-  if (!Number.isInteger(opts.timeoutMs) || opts.timeoutMs < 1000) {
-    throw new Error('--timeout must be an integer >= 1000 ms.');
+  if (!Number.isInteger(opts.timeoutMs) || opts.timeoutMs < 1000 || opts.timeoutMs > 2147483647) {
+    throw new Error('--timeout must be between 1000 and 2147483647 ms.');
   }
   if (!Number.isInteger(opts.maxTokens) || opts.maxTokens < 1) {
     throw new Error('--max-tokens must be a positive integer.');
@@ -140,11 +151,12 @@ function parseRetryAfter(headerValue) {
   if (!headerValue) return null;
   const trimmed = headerValue.trim();
   if (/^\d+(\.\d+)?$/.test(trimmed)) {
-    return { raw: trimmed, seconds: Number.parseFloat(trimmed) };
+    const seconds = Number(trimmed);
+    return { raw: trimmed, seconds: Number.isFinite(seconds) ? seconds : null };
   }
-  const parsedDate = Date.parse(trimmed);
+  const parsedDate = /[a-z]{3}/i.test(trimmed) ? Date.parse(trimmed) : NaN;
   if (!Number.isNaN(parsedDate)) {
-    const deltaSec = Math.max(0, Math.round((parsedDate - Date.now()) / 1000));
+    const deltaSec = Math.max(0, Math.ceil((parsedDate - Date.now()) / 1000));
     return { raw: trimmed, seconds: deltaSec };
   }
   return { raw: trimmed, seconds: null };
@@ -157,6 +169,8 @@ function extractErrorFields(bodyText) {
     const err = parsed?.error || parsed;
     return {
       code: err?.code ?? null,
+      detailCode: err?.details?.error_code ?? null,
+      requestId: typeof parsed?.request_id === 'string' ? parsed.request_id : null,
       type: err?.type ?? parsed?.type ?? null,
       message: typeof err?.message === 'string' ? err.message.slice(0, 240) : null,
     };
@@ -165,77 +179,53 @@ function extractErrorFields(bodyText) {
   }
 }
 
-function classifyOutcome({ status, errorFields, retryAfter, stage, receivedFirstToken }) {
-  if (status >= 200 && status < 300) {
-    return {
-      category: 'ok',
-      preTtftFailoverSafe: false,
-      guidance: 'Request succeeded.',
-    };
+function classifyOutcome({ status, errorFields, retryAfter, stage, receivedFirstToken,
+  shouldRetry = null, toolOutputSeen = false }) {
+  // Timing alone cannot prove that replay is safe. Retain the legacy flag for old consumers.
+  const outcome = (category, guidance, retryCandidate = false) => ({
+    category, preTtftFailoverSafe: false, retryCandidate, guidance,
+  });
+  const code = String(errorFields?.code ?? '').toLowerCase();
+  const type = String(errorFields?.type ?? '').toLowerCase();
+  const detail = String(errorFields?.detailCode ?? '').toLowerCase();
+  if (status >= 200 && status < 300 && !errorFields) {
+    return outcome('ok', 'Request succeeded.');
   }
-
-  const code = (errorFields?.code || '').toLowerCase();
-  const type = (errorFields?.type || '').toLowerCase();
-
+  if (stage === 'streaming_event' || toolOutputSeen || receivedFirstToken) {
+    return outcome('stream_interrupted', 'Check partial output, tool effects and usage before proceeding. Do not replay automatically.');
+  }
+  if (detail === 'enforced_spend_limit_reached' || code === 'enforced_spend_limit_reached') {
+    return outcome('spend_limit_reached', 'Pause the run. Check the provider’s monthly spend limit and reset time before trying again.');
+  }
   if (status === 401 || code === 'missing_api_key' || code === 'invalid_api_key' || type === 'authentication_error') {
-    return {
-      category: 'auth_error',
-      preTtftFailoverSafe: false,
-      guidance: 'Check LLM_API_KEY / auth header format (Bearer for OpenAI, x-api-key for Anthropic). Do not retry without fixing credentials.',
-    };
+    return outcome('auth_error', 'Verify your key and authentication header before trying again.');
   }
-
-  if (status === 402 || code === 'insufficient_quota') {
-    return {
-      category: 'quota_exhausted',
-      preTtftFailoverSafe: !receivedFirstToken,
-      guidance: 'Account balance or key spend cap reached. Failover to a secondary funded gateway key if configured.',
-    };
+  if (status === 402 || code === 'insufficient_quota' || type === 'insufficient_quota') {
+    return outcome('quota_exhausted', 'Check the account balance and key spending limits. Pause retries.');
   }
-
   if (status === 404 || code === 'model_not_found') {
-    return {
-      category: 'model_not_in_key_scope',
-      preTtftFailoverSafe: false,
-      guidance: 'Model ID is unavailable for this key group. Inspect GET /v1/models and use an exact returned ID.',
-    };
+    return outcome('model_not_in_key_scope', 'Check the base URL and compare the requested model with --models-only.');
   }
-
-  if (status === 429 || code === 'user_concurrency_limit' || code === 'apikey_concurrency_limit' || type === 'rate_limit_error') {
-    const isConcurrency = code === 'user_concurrency_limit' || code === 'apikey_concurrency_limit';
-    const retryHint = retryAfter?.seconds != null ? ` Honor Retry-After (~${retryAfter.seconds}s).` : '';
-    return {
-      category: isConcurrency ? '429_concurrency_limit' : '429_rate_limit',
-      preTtftFailoverSafe: !receivedFirstToken,
-      guidance: isConcurrency
-        ? `Gateway concurrency cap reached (${code}). Retry with jittered backoff or route overflow to a fallback provider.${retryHint}`
-        : `HTTP 429 rate limit hit before token output. Safe candidate for pre-TTFT failover to secondary provider.${retryHint}`,
-    };
+  if (status === 429 || status === 529) {
+    const concurrent = code === 'user_concurrency_limit' || code === 'apikey_concurrency_limit';
+    const category = status === 529 ? '529_overloaded' : concurrent ? '429_concurrency_limit' : '429_rate_limit';
+    if (shouldRetry?.trim().toLowerCase() === 'false') {
+      return outcome(category, 'The provider sent x-should-retry: false. Pause retries.');
+    }
+    if (retryAfter?.seconds == null) {
+      return outcome(category, 'No usable Retry-After. Check provider limits and usage. The missing header alone cannot identify a spend cap.');
+    }
+    const wait = 'Wait at least ' + retryAfter.seconds + 's. ';
+    return outcome(category, wait + 'Only consider retrying a repeatable operation within your retry budget.', true);
   }
-
-  if (status === 529 || type === 'overloaded_error') {
-    return {
-      category: '529_overloaded',
-      preTtftFailoverSafe: !receivedFirstToken,
-      guidance: 'Upstream capacity overloaded (HTTP 529). Safe candidate for immediate pre-TTFT failover.',
-    };
-  }
-
   if (status >= 500 || status === 408 || stage === 'network_error' || stage === 'timeout') {
-    return {
-      category: status ? `http_${status}_upstream` : stage,
-      preTtftFailoverSafe: !receivedFirstToken,
-      guidance: receivedFirstToken
-        ? 'Stream interrupted AFTER first token was delivered. Do not blindly retry non-idempotent requests.'
-        : 'Transient upstream/network failure before first token. Safe candidate for pre-TTFT failover.',
-    };
+    return outcome(status ? 'http_' + status + '_upstream' : stage,
+      'Acceptance is unknown. Reconcile the request ID and usage before replaying any billable operation.');
   }
-
-  return {
-    category: `http_${status || 'unknown'}`,
-    preTtftFailoverSafe: false,
-    guidance: 'Inspect error.code / error.type and payload parameters before retrying.',
-  };
+  if (status >= 200 && status < 300) {
+    return outcome('invalid_response', 'Inspect the error body, request ID and usage. HTTP success alone cannot confirm generation.');
+  }
+  return outcome('http_' + (status || 'unknown'), 'Inspect the response and request parameters before trying again.');
 }
 
 function buildHeaders(apiKey, protocol) {
@@ -252,14 +242,17 @@ function buildHeaders(apiKey, protocol) {
   };
 }
 
-async function fetchWithTimeout(url, init, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+function fetchWithTimeout(url, init, timeoutMs) {
+  // The deadline covers the response body too. Never redirect a probe to another host.
+  return fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+}
+
+function responseInfo(res) {
+  return {
+    requestId: res.headers.get('x-request-id') || res.headers.get('request-id') || null,
+    retryAfter: parseRetryAfter(res.headers.get('retry-after')),
+    shouldRetry: res.headers.get('x-should-retry'),
+  };
 }
 
 async function discoverModels(modelsUrl, apiKey, protocol, timeoutMs) {
@@ -277,8 +270,7 @@ async function discoverModels(modelsUrl, apiKey, protocol, timeoutMs) {
     );
     const latencyMs = Math.round(performance.now() - started);
     const text = await res.text();
-    const retryAfter = parseRetryAfter(res.headers.get('retry-after'));
-    const requestId = res.headers.get('x-request-id') || res.headers.get('request-id') || null;
+    const { retryAfter, requestId, shouldRetry } = responseInfo(res);
 
     if (!res.ok) {
       const errorFields = extractErrorFields(text);
@@ -286,17 +278,18 @@ async function discoverModels(modelsUrl, apiKey, protocol, timeoutMs) {
         ok: false,
         status: res.status,
         latencyMs,
-        requestId,
+        requestId: requestId || errorFields.requestId || null,
         retryAfter,
+        shouldRetry,
         error: errorFields,
-        diagnosis: classifyOutcome({ status: res.status, errorFields, retryAfter, stage: 'models', receivedFirstToken: false }),
+        diagnosis: classifyOutcome({ status: res.status, errorFields, retryAfter, shouldRetry, stage: 'models', receivedFirstToken: false }),
         models: [],
       };
     }
 
     const parsed = JSON.parse(text);
     const list = Array.isArray(parsed?.data) ? parsed.data : [];
-    const modelIds = list.map((m) => m?.id).filter(Boolean);
+    const modelIds = list.map((m) => m?.id).filter(id => typeof id === 'string' && id.trim());
     return {
       ok: true,
       status: res.status,
@@ -307,7 +300,7 @@ async function discoverModels(modelsUrl, apiKey, protocol, timeoutMs) {
     };
   } catch (err) {
     const latencyMs = Math.round(performance.now() - started);
-    const isTimeout = err?.name === 'AbortError' || /timed out/i.test(String(err?.message || ''));
+    const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError' || /timed out/i.test(String(err?.message || ''));
     return {
       ok: false,
       status: 0,
@@ -340,6 +333,7 @@ function buildProbePayload(protocol, model, prompt, maxTokens, stream) {
 
 async function runNonStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxTokens, timeoutMs) {
   const started = performance.now();
+  let info = {};
   try {
     const res = await fetchWithTimeout(
       probeUrl,
@@ -350,10 +344,10 @@ async function runNonStreamingProbe(probeUrl, apiKey, protocol, model, prompt, m
       },
       timeoutMs,
     );
+    info = responseInfo(res);
+    const { retryAfter, requestId, shouldRetry } = info;
     const bodyText = await res.text();
     const totalMs = Math.round(performance.now() - started);
-    const retryAfter = parseRetryAfter(res.headers.get('retry-after'));
-    const requestId = res.headers.get('x-request-id') || res.headers.get('request-id') || null;
 
     if (!res.ok) {
       const errorFields = extractErrorFields(bodyText);
@@ -361,10 +355,11 @@ async function runNonStreamingProbe(probeUrl, apiKey, protocol, model, prompt, m
         ok: false,
         status: res.status,
         totalMs,
-        requestId,
+        requestId: requestId || errorFields.requestId || null,
         retryAfter,
+        shouldRetry,
         error: errorFields,
-        diagnosis: classifyOutcome({ status: res.status, errorFields, retryAfter, stage: 'non_streaming', receivedFirstToken: false }),
+        diagnosis: classifyOutcome({ status: res.status, errorFields, retryAfter, shouldRetry, stage: 'non_streaming', receivedFirstToken: false }),
       };
     }
 
@@ -373,6 +368,17 @@ async function runNonStreamingProbe(probeUrl, apiKey, protocol, model, prompt, m
       parsed = JSON.parse(bodyText);
     } catch {
       // Leave parsed null if non-JSON 2xx
+    }
+
+    const valid = protocol === 'anthropic' ? Array.isArray(parsed?.content) && parsed.content.length > 0 :
+      Array.isArray(parsed?.choices) && parsed.choices.length > 0;
+    if (!valid || parsed?.error) {
+      const error = parsed?.error ? extractErrorFields(bodyText) :
+        { code: 'invalid_response', message: 'Missing chat or message response.' };
+      return {
+        ok: false, status: res.status, totalMs, requestId: requestId || error.requestId || null, retryAfter, error,
+        diagnosis: classifyOutcome({ status: res.status, errorFields: error, stage: 'non_streaming' }),
+      };
     }
 
     let preview = '';
@@ -396,13 +402,13 @@ async function runNonStreamingProbe(probeUrl, apiKey, protocol, model, prompt, m
     };
   } catch (err) {
     const totalMs = Math.round(performance.now() - started);
-    const isTimeout = err?.name === 'AbortError' || /timed out/i.test(String(err?.message || ''));
+    const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError' || /timed out/i.test(String(err?.message || ''));
     return {
       ok: false,
       status: 0,
       totalMs,
-      requestId: null,
-      retryAfter: null,
+      requestId: info.requestId ?? null,
+      retryAfter: info.retryAfter ?? null,
       error: { code: null, type: err?.name || 'Error', message: String(err?.message || err) },
       diagnosis: classifyOutcome({ status: 0, errorFields: null, retryAfter: null, stage: isTimeout ? 'timeout' : 'network_error', receivedFirstToken: false }),
     };
@@ -414,10 +420,12 @@ async function runStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxT
   let ttftMs = null;
   let chunkCount = 0;
   let sawDoneMarker = false;
+  let toolOutputSeen = false;
   let collected = '';
   let streamError = null;
   let responseModel = null;
 
+  let info = {};
   try {
     const res = await fetchWithTimeout(
       probeUrl,
@@ -429,8 +437,8 @@ async function runStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxT
       timeoutMs,
     );
 
-    const retryAfter = parseRetryAfter(res.headers.get('retry-after'));
-    const requestId = res.headers.get('x-request-id') || res.headers.get('request-id') || null;
+    info = responseInfo(res);
+    const { retryAfter, requestId, shouldRetry } = info;
 
     if (!res.ok) {
       const bodyText = await res.text();
@@ -443,10 +451,11 @@ async function runStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxT
         totalMs,
         chunkCount: 0,
         streamComplete: false,
-        requestId,
+        requestId: requestId || errorFields.requestId || null,
         retryAfter,
+        shouldRetry,
         error: errorFields,
-        diagnosis: classifyOutcome({ status: res.status, errorFields, retryAfter, stage: 'streaming_headers', receivedFirstToken: false }),
+        diagnosis: classifyOutcome({ status: res.status, errorFields, retryAfter, shouldRetry, stage: 'streaming_headers', receivedFirstToken: false }),
       };
     }
 
@@ -472,8 +481,8 @@ async function runStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxT
 
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      if (done && !buffer) break;
+      buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
 
       const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() ?? '';
@@ -482,7 +491,7 @@ async function runStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxT
         if (!line.startsWith('data:')) continue;
         const payload = line.slice(5).trim();
         if (!payload) continue;
-        if (payload === '[DONE]') {
+        if (protocol === 'openai' && payload === '[DONE]') {
           sawDoneMarker = true;
           continue;
         }
@@ -491,6 +500,7 @@ async function runStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxT
         try {
           evt = JSON.parse(payload);
         } catch {
+          streamError = { code: 'invalid_event', message: 'Invalid JSON in a stream event.' };
           continue;
         }
 
@@ -505,6 +515,8 @@ async function runStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxT
 
         if (protocol === 'anthropic') {
           if (evt?.type === 'message_stop') sawDoneMarker = true;
+          if (['tool_use', 'server_tool_use'].includes(evt?.content_block?.type) ||
+              evt?.delta?.type === 'input_json_delta') toolOutputSeen = true;
           const deltaText = evt?.delta?.text || evt?.delta?.thinking || '';
           if (deltaText) {
             if (ttftMs === null) ttftMs = Math.round(performance.now() - started);
@@ -512,27 +524,25 @@ async function runStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxT
           }
         } else {
           const choice = evt?.choices?.[0];
+          if (choice?.delta?.tool_calls?.length || choice?.delta?.function_call) toolOutputSeen = true;
           const deltaText = choice?.delta?.content || choice?.delta?.reasoning_content || '';
           if (deltaText) {
             if (ttftMs === null) ttftMs = Math.round(performance.now() - started);
             if (collected.length < 80) collected += deltaText;
-          }
-          if (choice?.finish_reason) {
-            sawDoneMarker = true;
           }
         }
       }
     }
 
     const totalMs = Math.round(performance.now() - started);
-    const ok = !streamError && (sawDoneMarker || ttftMs !== null);
-    const streamStatus = streamError
-      ? (ttftMs === null ? 'failed_before_ttft' : 'interrupted_after_ttft')
-      : sawDoneMarker
-        ? 'complete'
-        : ttftMs !== null
-          ? 'truncated_without_done_marker'
-          : 'empty_stream';
+    const ok = !streamError && sawDoneMarker && chunkCount > 0;
+    const streamStatus = ok ? 'complete'
+      : toolOutputSeen ? 'interrupted_after_tool_call'
+      : streamError ? (ttftMs === null ? 'failed_before_ttft' : 'interrupted_after_ttft')
+      : ttftMs !== null ? 'truncated_without_done_marker' : 'empty_stream';
+    if (!ok && !streamError) {
+      streamError = { code: streamStatus, message: 'Missing stream data or final marker. Check provider usage before replay.' };
+    }
 
     return {
       ok,
@@ -540,19 +550,21 @@ async function runStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxT
       ttftMs,
       totalMs,
       chunkCount,
-      streamComplete: sawDoneMarker && !streamError,
+      streamComplete: ok,
       streamStatus,
-      requestId,
+      toolOutputSeen,
+      requestId: requestId || streamError?.requestId || null,
+      retryAfter,
       responseModel,
       preview: collected.trim().slice(0, 80),
       error: streamError,
       diagnosis: streamError
-        ? classifyOutcome({ status: 500, errorFields: streamError, retryAfter: null, stage: 'streaming_event', receivedFirstToken: ttftMs !== null })
+        ? classifyOutcome({ status: res.status, errorFields: streamError, retryAfter, stage: 'streaming_event', toolOutputSeen, receivedFirstToken: ttftMs !== null })
         : classifyOutcome({ status: res.status, errorFields: null, retryAfter: null, stage: 'streaming_complete', receivedFirstToken: ttftMs !== null }),
     };
   } catch (err) {
     const totalMs = Math.round(performance.now() - started);
-    const isTimeout = err?.name === 'AbortError' || /timed out/i.test(String(err?.message || ''));
+    const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError' || /timed out/i.test(String(err?.message || ''));
     return {
       ok: false,
       status: 0,
@@ -560,11 +572,13 @@ async function runStreamingProbe(probeUrl, apiKey, protocol, model, prompt, maxT
       totalMs,
       chunkCount,
       streamComplete: false,
-      streamStatus: ttftMs === null ? 'failed_before_ttft' : 'interrupted_after_ttft',
-      requestId: null,
-      retryAfter: null,
+      toolOutputSeen,
+      streamStatus: toolOutputSeen ? 'interrupted_after_tool_call'
+        : ttftMs === null ? 'failed_before_ttft' : 'interrupted_after_ttft',
+      requestId: info.requestId ?? null,
+      retryAfter: info.retryAfter ?? null,
       error: { code: null, type: err?.name || 'Error', message: String(err?.message || err) },
-      diagnosis: classifyOutcome({ status: 0, errorFields: null, retryAfter: null, stage: isTimeout ? 'timeout' : 'network_error', receivedFirstToken: ttftMs !== null }),
+      diagnosis: classifyOutcome({ status: 0, errorFields: null, retryAfter: null, stage: isTimeout ? 'timeout' : 'network_error', toolOutputSeen, receivedFirstToken: ttftMs !== null }),
     };
   }
 }
@@ -608,6 +622,11 @@ function printHumanReport(report) {
     console.log('');
   }
 
+  if (report.modelsOnly) {
+    console.log('Scope check only. No generation requests.');
+    if (report.modelInKeyScope === false) console.log('Requested model was absent from the list.');
+    return;
+  }
   if (!report.selectedModel) {
     console.log('No model selected or discovered. Pass --model <exact-id> from GET /v1/models.');
     return;
@@ -627,7 +646,7 @@ function printHumanReport(report) {
     );
     if (!ns.ok) {
       console.log(`    Error       : code=${ns.error?.code || '-'} type=${ns.error?.type || '-'} msg=${ns.error?.message || '-'}`);
-      console.log(`    Failover    : pre_ttft_safe=${ns.diagnosis.preTtftFailoverSafe} | ${ns.diagnosis.guidance}`);
+      console.log(`    Retry       : review_retry=${ns.diagnosis.retryCandidate} | ${ns.diagnosis.guidance}`);
     }
 
     console.log(
@@ -637,7 +656,7 @@ function printHumanReport(report) {
     );
     if (!st.ok) {
       console.log(`    Error       : code=${st.error?.code || '-'} type=${st.error?.type || '-'} msg=${st.error?.message || '-'}`);
-      console.log(`    Failover    : pre_ttft_safe=${st.diagnosis.preTtftFailoverSafe} | ${st.diagnosis.guidance}`);
+      console.log(`    Retry       : review_retry=${st.diagnosis.retryCandidate} | ${st.diagnosis.guidance}`);
     }
   }
 
@@ -656,11 +675,54 @@ function printHumanReport(report) {
       const s = report.summary.nonStreamingTotalMs;
       console.log(`    Non-Stream Total: min=${s.min} ms | median=${s.median} ms | max=${s.max} ms (n=${s.samples})`);
     }
-    console.log(`    429/529 hits    : ${report.summary.rateLimitOrOverloadHits} | Pre-TTFT failover candidates: ${report.summary.preTtftFailoverCandidates}`);
+    console.log(`    429/529 hits    : ${report.summary.rateLimitOrOverloadHits} | Manual retry review: ${report.summary.retryCandidates}`);
   }
 }
 
+// Read one redacted HTTP error from stdin. This path never creates a gateway client.
+async function diagnoseOffline() {
+  let body = '';
+  let bytes = 0;
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) {
+    body += chunk;
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > 65536) throw new Error('Input too large');
+  }
+  const item = JSON.parse(body);
+  if (!Number.isInteger(item?.status) || item.status < 400 || item.status > 599) {
+    throw new Error('Expected an HTTP error');
+  }
+  if (item.headers != null && (typeof item.headers !== 'object' || Array.isArray(item.headers))) {
+    throw new Error('Expected a header object');
+  }
+  const headers = new Headers(item.headers || {});
+  const retryAfter = parseRetryAfter(headers.get('retry-after'));
+  const diagnosis = classifyOutcome({
+    status: item.status, errorFields: extractErrorFields(body), retryAfter,
+    shouldRetry: headers.get('x-should-retry'), stage: 'offline',
+    receivedFirstToken: Boolean(item.receivedFirstToken), toolOutputSeen: Boolean(item.toolOutputSeen),
+  });
+  console.log(JSON.stringify({
+    status: item.status, retryAfterSeconds: retryAfter?.seconds ?? null, diagnosis,
+  }, null, 2));
+}
+
 async function main() {
+  if (process.argv.slice(2).includes('--diagnose')) {
+    if (process.argv.length !== 3) {
+      console.error('Use --diagnose alone. No network calls were made.');
+      process.exitCode = 2;
+      return;
+    }
+    try {
+      await diagnoseOffline();
+    } catch {
+      console.error('Supply one redacted JSON object with numeric status 400–599 on stdin (max 64 KiB).');
+      process.exitCode = 2;
+    }
+    return;
+  }
   let opts;
   try {
     opts = parseArgs(process.argv.slice(2));
@@ -699,6 +761,7 @@ async function main() {
       modelsUrl: endpoints.modelsUrl,
       probeUrl: endpoints.probeUrl,
     },
+    modelsOnly: opts.modelsOnly,
     modelsDiscovery: null,
     selectedModel: opts.model,
     modelInKeyScope: null,
@@ -718,7 +781,7 @@ async function main() {
     }
   }
 
-  if (report.selectedModel) {
+  if (!opts.modelsOnly && report.selectedModel) {
     for (let r = 1; r <= opts.runs; r++) {
       const nonStreaming = await runNonStreamingProbe(
         endpoints.probeUrl,
@@ -747,6 +810,7 @@ async function main() {
       streamingTtftMs: summarizeNumbers(report.iterations.filter((i) => i.streaming.ttftMs != null).map((i) => i.streaming.ttftMs)),
       streamingTotalMs: summarizeNumbers(report.iterations.filter((i) => i.streaming.ok).map((i) => i.streaming.totalMs)),
       rateLimitOrOverloadHits: allProbes.filter((p) => p.status === 429 || p.status === 529).length,
+      retryCandidates: allProbes.filter((p) => p.diagnosis?.retryCandidate).length,
       preTtftFailoverCandidates: allProbes.filter((p) => !p.ok && p.diagnosis?.preTtftFailoverSafe).length,
     };
   }
@@ -757,12 +821,16 @@ async function main() {
     printHumanReport(report);
   }
 
+  if (opts.modelsOnly) {
+    process.exitCode = report.modelsDiscovery?.ok && report.modelInKeyScope === true ? 0 : 1;
+    return;
+  }
   const allOk =
     (!report.modelsDiscovery || report.modelsDiscovery.ok) &&
     report.iterations.length > 0 &&
     report.iterations.every((i) => i.nonStreaming.ok && i.streaming.ok);
 
-  process.exit(allOk ? 0 : 1);
+  process.exitCode = allOk ? 0 : 1;
 }
 
 main().catch((err) => {

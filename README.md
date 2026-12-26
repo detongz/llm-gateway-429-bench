@@ -49,7 +49,7 @@ node bench.mjs --models-only \
 This mode makes one `GET /v1/models` and sends no generation requests. Check `modelInKeyScope`. A missing ID calls for checking the base URL, model name and key group. A listed ID confirms visibility only. **Regular benchmark mode sends two generation requests per iteration** and may incur charges even if the first request fails.
 
 **Optional HopBase registration**<br>
-[Create an account](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=github_tools_oss&utm_content=llm_gateway_429_bench) · Check Terms → Google / GitHub 1-click.<br>
+[Create an account](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=github_tools_oss&utm_content=llm_gateway_429_bench). On Create account, enter your email and the six-digit verification code. Review the terms and check the box if you agree, then select Next.<br>
 I may earn a commission on eligible purchases through this link. Your price stays the same.<br>
 [Backup link without UTM, same referral code](https://api.hop-base.com/login?tab=register&inv=d8cb8ays) · [Standard sign-in without a referral](https://api.hop-base.com/login)<br>
 Before paying, check the minimum, fee and amount credited on **Recharge**. Reconcile the first request in **Usage** before running another batch.
@@ -317,7 +317,7 @@ All templates are strictly aligned with HopBase's machine-readable integration c
 ## Console Access and Disclosure
 
 **Optional HopBase registration**<br>
-[Create an account](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=github_tools_oss&utm_content=llm_gateway_429_bench) · Check Terms → Google / GitHub 1-click.<br>
+[Create an account](https://api.hop-base.com/login?tab=register&inv=d8cb8ays&utm_source=github&utm_medium=readme&utm_campaign=github_tools_oss&utm_content=llm_gateway_429_bench). On Create account, enter your email and the six-digit verification code. Review the terms and check the box if you agree, then select Next.<br>
 I may earn a commission on eligible purchases through this link. Your price stays the same.<br>
 [Backup link without UTM, same referral code](https://api.hop-base.com/login?tab=register&inv=d8cb8ays) · [Standard sign-in without a referral](https://api.hop-base.com/login)<br>
 Before paying, check the minimum, fee and amount credited on **Recharge**. Reconcile the first request in **Usage** before running another batch.
